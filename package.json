@@ -1,0 +1,13 @@
+{
+  "name": "wolaitou",
+  "version": "2.0.0",
+  "private": true,
+  "description": "我来投 · Vue 3 用户端 + React 19 运营后台 + Spring Cloud 微服务",
+  "scripts": {
+    "install:all": "pnpm --dir web-vue install && pnpm --dir web-react install",
+    "dev:vue": "pnpm --dir web-vue dev",
+    "dev:react": "pnpm --dir web-react dev",
+    "build:all": "pnpm --dir web-vue build && pnpm --dir web-react build",
+    "typecheck:all": "pnpm --dir web-vue typecheck && pnpm --dir web-react typecheck"
+  }
+}

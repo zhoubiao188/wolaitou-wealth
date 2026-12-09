@@ -1,0 +1,88 @@
+server:
+  port: 9001
+
+spring:
+  application:
+    name: wlt-auth-service
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          default:
+            connectTimeout: 3000
+            readTimeout: 8000
+  jackson:
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    registry-fetch-interval-seconds: 5
+  instance:
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 5
+  timelimiter:
+    configs:
+      default:
+        timeoutDuration: 10s
+
+wlt:
+  jwt:
+    secret: ${JWT_SECRET:wolaitou-dev-secret-key-please-change-in-production-2026}
+    issuer: wolaitou
+    ttl: 24h
+  internal:
+    api-key: ${INTERNAL_API_KEY:wlt-internal-dev-key-2026}
+  security:
+    permit-all:
+      - /api/auth/**
+  sms:
+    expose-code: ${SMS_EXPOSE_CODE:true}
+    aliyun:
+      enabled: ${ALIYUN_SMS_ENABLED:false}
+      access-key-id: ${ALIYUN_ACCESS_KEY_ID:}
+      access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
+      sign-name: ${ALIYUN_SMS_SIGN_NAME:}
+      template-code: ${ALIYUN_SMS_TEMPLATE_CODE:}
+      region-id: ${ALIYUN_SMS_REGION_ID:cn-hangzhou}
+      endpoint: ${ALIYUN_SMS_ENDPOINT:dysmsapi.aliyuncs.com}
+  wechat:
+    enabled: ${WECHAT_ENABLED:false}
+    app-id: ${WECHAT_APP_ID:}
+    app-secret: ${WECHAT_APP_SECRET:}
+    callback-url: ${WECHAT_CALLBACK_URL:http://localhost:9000/api/auth/wechat/callback}
+    frontend-redirect-url: ${WECHAT_FRONTEND_REDIRECT_URL:http://localhost:5173/login}
+    scope: ${WECHAT_SCOPE:snsapi_login}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.wolaitou: info

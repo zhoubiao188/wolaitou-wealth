@@ -1,0 +1,77 @@
+server:
+  port: 9000
+
+spring:
+  application:
+    name: wlt-gateway
+  cloud:
+    gateway:
+      routes:
+        - id: wlt-auth-service
+          uri: lb://wlt-auth-service
+          predicates:
+            - Path=/api/auth/**
+        - id: wlt-user-service
+          uri: lb://wlt-user-service
+          predicates:
+            - Path=/api/users/**
+        - id: wlt-admin-users
+          uri: lb://wlt-user-service
+          predicates:
+            - Path=/api/admin/users/**
+        - id: wlt-product-service
+          uri: lb://wlt-product-service
+          predicates:
+            - Path=/api/products/**
+        - id: wlt-admin-products
+          uri: lb://wlt-product-service
+          predicates:
+            - Path=/api/admin/products/**
+        - id: wlt-order-service
+          uri: lb://wlt-order-service
+          predicates:
+            - Path=/api/orders/**,/api/payments/**,/api/wallet/**
+        - id: wlt-admin-orders
+          uri: lb://wlt-order-service
+          predicates:
+            - Path=/api/admin/orders/**
+        - id: wlt-content-service
+          uri: lb://wlt-content-service
+          predicates:
+            - Path=/api/contents/**
+        - id: wlt-admin-contents
+          uri: lb://wlt-content-service
+          predicates:
+            - Path=/api/admin/contents/**
+        - id: wlt-admin-dashboard
+          uri: lb://wlt-admin-service
+          predicates:
+            - Path=/api/admin/dashboard,/api/admin/dashboard/**
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    registry-fetch-interval-seconds: 5
+  instance:
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+wlt:
+  jwt:
+    secret: ${JWT_SECRET:wolaitou-dev-secret-key-please-change-in-production-2026}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    org.springframework.cloud.gateway: info
+    org.springframework.security: warn

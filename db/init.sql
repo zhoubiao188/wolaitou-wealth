@@ -1,0 +1,10 @@
+-- 我来投 2.0 数据库初始化
+-- 各服务使用独立 schema；表结构与种子数据由各服务的 Flyway 迁移创建。
+CREATE DATABASE IF NOT EXISTS `wlt_user`
+  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS `wlt_product`
+  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS `wlt_order`
+  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS `wlt_content`
+  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
