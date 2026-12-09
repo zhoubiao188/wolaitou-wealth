@@ -37,6 +37,7 @@
         <springdoc.version>2.8.16</springdoc.version>
         <alipay-sdk.version>4.40.1103.ALL</alipay-sdk.version>
         <aliyun-sms.version>4.6.0</aliyun-sms.version>
+        <wechatpay-java.version>0.2.17</wechatpay-java.version>
         <project.version>2.0.0</project.version>
     </properties>
 
@@ -68,6 +69,11 @@
                 <groupId>com.aliyun</groupId>
                 <artifactId>dysmsapi20170525</artifactId>
                 <version>${aliyun-sms.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.wechatpay-apiv3</groupId>
+                <artifactId>wechatpay-java</artifactId>
+                <version>${wechatpay-java.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

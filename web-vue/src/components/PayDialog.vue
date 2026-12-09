@@ -28,9 +28,10 @@ let timer: number | undefined
 let pollTimer: number | undefined
 
 const payment = computed(() => latest.value || props.payment)
-const isAlipay = computed(
-  () => Boolean(payment.value?.provider?.startsWith('ALIPAY')) || Boolean(payment.value?.qrCode)
-)
+const isAlipay = computed(() => Boolean(payment.value?.provider?.startsWith('ALIPAY')))
+const isWechat = computed(() => payment.value?.provider === 'WECHAT')
+const isWechatChannel = computed(() => payment.value?.channel === 'WECHAT')
+const isRealPay = computed(() => isAlipay.value || isWechat.value)
 const isSandbox = computed(
   () => payment.value?.provider === 'ALIPAY_SANDBOX' || payment.value?.sandbox === true
 )
@@ -143,7 +144,7 @@ function stopPolling() {
 
 function startPolling() {
   stopPolling()
-  if (!isAlipay.value) return
+  if (!isRealPay.value) return
   pollTimer = window.setInterval(() => {
     void syncPayment(true)
   }, 3000)
@@ -187,7 +188,7 @@ async function syncPayment(silent = false) {
 }
 
 async function confirmPayment() {
-  if (isAlipay.value) {
+  if (isRealPay.value) {
     await syncPayment(false)
     return
   }
@@ -222,7 +223,15 @@ async function confirmPayment() {
       <div class="pay-head">
         <span class="pay-head__brand">
           <span class="pay-head__dot" />
-          {{ isAlipay ? (isSandbox ? '支付宝 · 沙箱收银台' : '支付宝 · 在线收银台') : '支付宝 · 模拟收银台' }}
+          {{
+            isWechat
+              ? '微信支付 · 扫码充值'
+              : isAlipay
+                ? isSandbox
+                  ? '支付宝 · 沙箱收银台'
+                  : '支付宝 · 在线收银台'
+                : `${isWechatChannel ? '微信支付' : '支付宝'} · 模拟收银台`
+          }}
         </span>
         <span v-if="payment" class="pay-head__no">{{ payment.paymentNo }}</span>
       </div>
@@ -250,13 +259,13 @@ async function confirmPayment() {
 
     <div v-else class="pay-body">
       <div class="pay-qr">
-        <img v-if="qrDataUrl" :src="qrDataUrl" class="pay-qr__image" alt="支付宝支付二维码" />
-        <svg v-else-if="!isAlipay" viewBox="0 0 25 25" class="pay-qr__svg" aria-label="模拟支付二维码">
+        <img v-if="qrDataUrl" :src="qrDataUrl" class="pay-qr__image" alt="支付二维码" />
+        <svg v-else-if="!isRealPay" viewBox="0 0 25 25" class="pay-qr__svg" aria-label="模拟支付二维码">
           <rect width="25" height="25" fill="#ffffff" />
           <rect v-for="(rect, index) in qrRects" :key="index" :x="rect.x" :y="rect.y" width="1" height="1" fill="#12231e" />
         </svg>
         <div v-else class="pay-qr__loading">二维码生成中…</div>
-        <span class="pay-qr__badge">{{ isAlipay ? 'ALIPAY' : 'WLT' }}</span>
+        <span class="pay-qr__badge">{{ isWechat ? 'WECHAT' : isAlipay ? 'ALIPAY' : 'WLT' }}</span>
       </div>
 
       <p class="pay-amount">¥ {{ amountText }}</p>
@@ -269,18 +278,31 @@ async function confirmPayment() {
         <div><span>{{ isRecharge ? '充值单号' : '订单号' }}</span><b>{{ payment.orderNo }}</b></div>
         <div>
           <span>支付方式</span>
-          <b>{{ isAlipay ? (isSandbox ? '支付宝（沙箱）' : '支付宝') : '支付宝（模拟）' }}</b>
+          <b>{{
+            isWechat
+              ? '微信支付'
+              : isAlipay
+                ? isSandbox
+                  ? '支付宝（沙箱）'
+                  : '支付宝'
+                : `${isWechatChannel ? '微信支付' : '支付宝'}（模拟）`
+          }}</b>
         </div>
         <div><span>商品说明</span><b>{{ isRecharge ? '账户余额充值' : '我来投理财申购' }}</b></div>
       </div>
 
       <template v-if="!expired">
-        <template v-if="isAlipay">
+        <template v-if="isRealPay">
           <button class="btn btn--primary btn--block" type="button" :disabled="syncing" @click="syncPayment(false)">
             {{ syncing ? '正在查询支付结果…' : '我已完成支付，刷新状态' }}
           </button>
           <p class="pay-tip">
-            请使用支付宝沙箱 App 扫描上方二维码完成支付。支付成功后会自动刷新，也可点击按钮主动查单。
+            <template v-if="isWechat">
+              请使用微信扫一扫上方二维码完成支付。支付成功后会自动刷新，也可点击按钮主动查单。
+            </template>
+            <template v-else>
+              请使用支付宝沙箱 App 扫描上方二维码完成支付。支付成功后会自动刷新，也可点击按钮主动查单。
+            </template>
           </p>
         </template>
         <template v-else>
@@ -288,7 +310,7 @@ async function confirmPayment() {
             {{ confirming ? '正在确认…' : '模拟支付成功' }}
           </button>
           <p class="pay-tip">
-            演示环境：点击按钮模拟支付宝异步回调；配置支付宝沙箱参数后将切换为真实二维码。
+            演示环境：点击按钮模拟支付回调；配置真实支付参数后将切换为对应渠道的二维码。
           </p>
         </template>
       </template>

@@ -9,6 +9,7 @@ const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
 const UsersPage = lazy(() => import('@/pages/UsersPage'))
 const ProductsPage = lazy(() => import('@/pages/ProductsPage'))
 const OrdersPage = lazy(() => import('@/pages/OrdersPage'))
+const WithdrawalsPage = lazy(() => import('@/pages/WithdrawalsPage'))
 const ContentPage = lazy(() => import('@/pages/ContentPage'))
 const SystemPage = lazy(() => import('@/pages/SystemPage'))
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
@@ -78,6 +79,14 @@ const router = createBrowserRouter([
             element: (
               <SuspensePage>
                 <OrdersPage />
+              </SuspensePage>
+            )
+          },
+          {
+            path: 'withdrawals',
+            element: (
+              <SuspensePage>
+                <WithdrawalsPage />
               </SuspensePage>
             )
           },

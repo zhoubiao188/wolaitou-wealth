@@ -14,7 +14,8 @@ import {
   PictureOutlined,
   ProfileOutlined,
   TeamOutlined,
-  UserOutlined
+  UserOutlined,
+  WalletOutlined
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
@@ -27,6 +28,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/users': '用户管理',
   '/products': '产品管理',
   '/orders': '订单管理',
+  '/withdrawals': '提现审核',
   '/content': '内容运营',
   '/system': '系统状态'
 }
@@ -48,6 +50,7 @@ export default function AdminLayout() {
     { key: '/users', icon: <TeamOutlined />, label: '用户管理' },
     { key: '/products', icon: <AppstoreOutlined />, label: '产品管理' },
     { key: '/orders', icon: <ProfileOutlined />, label: '订单管理' },
+    { key: '/withdrawals', icon: <WalletOutlined />, label: '提现审核' },
     { key: '/content', icon: <PictureOutlined />, label: '内容运营' },
     { type: 'divider' },
     { key: '/system', icon: <CloudServerOutlined />, label: '系统状态' },

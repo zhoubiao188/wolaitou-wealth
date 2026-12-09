@@ -1,5 +1,11 @@
 import dayjs from 'dayjs'
-import type { OrderStatus, Product, ProductStatus } from '@/types'
+import type {
+  OrderStatus,
+  Product,
+  ProductStatus,
+  WithdrawalChannel,
+  WithdrawalStatus
+} from '@/types'
 
 export function formatMoney(value: number | string | null | undefined, fraction = 2) {
   return Number(value || 0).toLocaleString('zh-CN', {
@@ -54,4 +60,31 @@ export const PRODUCT_STATUS_COLOR: Record<ProductStatus, string> = {
   PRESALE: 'gold',
   SOLD_OUT: 'default',
   OFF_SHELF: 'red'
+}
+
+export const WITHDRAWAL_STATUS_LABEL: Record<WithdrawalStatus, string> = {
+  PENDING_REVIEW: '待审核',
+  APPROVED: '待打款',
+  PROCESSING: '打款中',
+  WAIT_USER_CONFIRM: '待微信确认',
+  SUCCESS: '已到账',
+  FAILED: '打款失败',
+  REJECTED: '已驳回',
+  CANCELLED: '已取消'
+}
+
+export const WITHDRAWAL_STATUS_COLOR: Record<WithdrawalStatus, string> = {
+  PENDING_REVIEW: 'gold',
+  APPROVED: 'blue',
+  PROCESSING: 'processing',
+  WAIT_USER_CONFIRM: 'orange',
+  SUCCESS: 'green',
+  FAILED: 'red',
+  REJECTED: 'red',
+  CANCELLED: 'default'
+}
+
+export const WITHDRAWAL_CHANNEL_LABEL: Record<WithdrawalChannel, string> = {
+  ALIPAY: '支付宝',
+  WECHAT: '微信零钱'
 }

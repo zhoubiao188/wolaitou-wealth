@@ -46,6 +46,12 @@ public class User extends BaseEntity {
     @Column(nullable = false, precision = 18, scale = 2)
     private BigDecimal balance = BigDecimal.ZERO;
 
+    /**
+     * 提现冻结金额：总额不变，可用余额 = balance，冻结部分不可再次提现。
+     */
+    @Column(name = "frozen_balance", nullable = false, precision = 18, scale = 2)
+    private BigDecimal frozenBalance = BigDecimal.ZERO;
+
     @Column(name = "wechat_openid", length = 64, unique = true)
     private String wechatOpenid;
 

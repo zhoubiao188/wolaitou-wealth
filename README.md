@@ -244,8 +244,9 @@ pnpm dev:react   # http://localhost:5174
 - 产品详情：产品要素、收益计算器、快捷金额、预计收益/到期日、风险提示、同类推荐
 - 登录/注册：账号或手机号登录、短信验证码注册、忘记密码重置
 - 我的账户：资产概览、订单列表（状态筛选/分页）、待支付订单支付/取消、个人资料、修改密码
-- 支付宝沙箱支付：当面付预下单、真实二维码、15 分钟倒计时、主动查单、异步通知验签；未配置密钥时回退模拟支付
-- 余额充值：1 - 50,000 元可选金额，支付宝沙箱/模拟支付到账后写入账户余额与流水，支持充值记录查询
+- 支付宝/微信支付：支付宝当面付 + 微信 Native 扫码充值，真实二维码、15 分钟倒计时、主动查单、异步通知验签；未配置时回退模拟支付
+- 余额充值：1 - 50,000 元可选金额，支持支付宝/微信，到账后写入账户余额与流水，支持充值记录查询
+- 提现：支付宝转账 / 微信零钱，申请时冻结余额，管理员审核通过后自动打款；支持取消、状态刷新与失败退回
 - 阿里云短信：验证码登录、手机号注册、找回密码；未配置时使用演示验证码
 - 微信登录：微信开放平台网站应用扫码登录，自动创建/绑定平台用户
 - 帮助中心、关于我们、404
@@ -257,6 +258,7 @@ pnpm dev:react   # http://localhost:5174
 - 用户管理：搜索、状态筛选、冻结/解冻、角色调整、详情抽屉
 - 产品管理：搜索、状态筛选、新建/编辑、上下架、删除、日期与收益要素
 - 订单管理：搜索、状态筛选、订单详情、删除
+- 提现审核：状态/渠道筛选、提现详情、通过/驳回、打款状态同步
 - 内容运营：轮播图 CRUD、启用/停用、帮助中心 CRUD
 - 系统状态：服务拓扑、端口、技术栈、Swagger/Eureka 入口、演示说明
 - 路由级代码分割、TanStack Query 缓存与失效、ECharts 按需加载
@@ -278,6 +280,21 @@ PENDING_PAYMENT ──支付成功──> PAID ──起息日到达──> EARN
 - 下单时保存产品快照（名称、银行、利率、期限、起息日、到期日），后续产品变更不影响历史订单。
 - 收益按 `本金 × 年化利率 × 期限天数 / 365` 估算，保留两位小数。
 - 订单服务定时任务每分钟推进 `PAID → EARNING → COMPLETED`，并关闭超时未支付订单。
+
+### 提现状态机
+
+```text
+PENDING_REVIEW ──管理员通过──> APPROVED ──打款任务领取──> PROCESSING ──渠道成功──> SUCCESS
+       │                              │                        │
+       │                              │                        ├──微信待确认──> WAIT_USER_CONFIRM ──用户确认──> SUCCESS
+       │                              │                        └──渠道失败──> FAILED
+       ├──管理员驳回──> REJECTED
+       └──用户取消────> CANCELLED
+```
+
+- 申请时冻结余额，`REJECTED / CANCELLED / FAILED` 会把冻结金额退回可用余额。
+- `SUCCESS` 时扣除冻结余额，总资产减少。
+- 支付宝转账以同步返回 + 定时查单为准；微信商家转账同时支持回调和定时查单。
 
 ### 支付宝沙箱支付（当面付扫码）
 
@@ -338,17 +355,44 @@ bash scripts/start-backend.sh
 
 > 沙箱网关偶有调整，`ALIPAY_GATEWAY_URL` 可按开放平台文档覆盖，无需改代码。
 
-### 余额充值（支付宝沙箱）
+### 余额充值（支付宝 / 微信）
 
 订单服务新增充值单与余额流水：
 
-1. `POST /api/wallet/recharges` 创建充值单，金额范围 1 - 50,000 元，复用支付宝当面付预下单（`bizType=RECHARGE`）。
-2. 支付成功（异步通知、主动查单或模拟回调）后，订单服务调用用户服务 `/internal/users/{id}/wallet/credit` 入账。
-3. 入账使用 `referenceNo = paymentNo` 唯一约束，重复通知不会重复加钱。
-4. 用户服务新增 `balance` 字段与 `wallet_transactions` 流水表；`GET /api/users/me` 返回余额。
-5. 账户页展示账户余额、充值弹窗与充值记录，支持 100/500/1,000/5,000 元快捷金额。
+1. `POST /api/wallet/recharges` 创建充值单，金额范围 1 - 50,000 元，请求体支持 `{ "amount": 100, "channel": "ALIPAY" | "WECHAT" }`。
+2. 支付宝复用当面付预下单；微信使用 Native 下单（`bizType=RECHARGE`）。
+3. 支付成功（异步通知、主动查单或模拟回调）后，订单服务调用用户服务 `/internal/users/{id}/wallet/credit` 入账。
+4. 入账使用 `referenceNo = paymentNo` 唯一约束，重复通知不会重复加钱。
+5. 用户服务使用 `balance` 字段与 `wallet_transactions` 流水表；`GET /api/users/me` 返回可用余额与冻结余额。
+6. 账户页展示账户余额、充值弹窗与充值记录，支持快捷金额和支付宝/微信渠道切换。
 
-> 当前余额用于账户资产展示与后续扩展；购买理财产品仍走支付宝/模拟支付。
+### 微信 Native 扫码充值
+
+1. `POST /api/wallet/recharges` 传入 `{"amount":100,"channel":"WECHAT"}`。
+2. order-service 调用 `POST /v3/pay/transactions/native`，把返回的 `code_url` 写入支付单 `qrCode`。
+3. 前端用 `qrcode` 渲染二维码，用户微信扫码；前端每 3 秒调用 `/api/payments/{paymentNo}/sync` 查单。
+4. 微信异步通知 `POST /api/payments/wechat/notify`：验签、AES-256-GCM 解密、校验 appid/mchid/金额后幂等入账。
+5. 未配置 `WECHAT_PAY_ENABLED=true` 时回退模拟支付，页面显示「模拟收银台」。
+
+配置 `WECHAT_PAY_*`（见配置项表）。商户私钥建议放文件，`WECHAT_PAY_MERCHANT_SERIAL_NO` 是商户 API 证书序列号；服务启动时由 `RSAAutoCertificateConfig` 自动下载微信支付平台证书。回调地址必须是公网 HTTPS，本地调试可用前端主动查单或 cloudflared/ngrok。
+
+> 微信支付 AppID 建议与微信登录 `WECHAT_APP_ID` 保持一致，否则提现时无法复用登录时保存的 openid。
+
+### 提现与审核
+
+提现走「申请冻结 → 管理员审核 → 自动打款」：
+
+1. `POST /api/wallet/withdrawals`：金额 1 - 50,000，渠道 `ALIPAY`（填写支付宝账号）或 `WECHAT`（使用当前绑定微信）。
+2. user-service 将金额从 `balance` 转入 `frozen_balance`，提现单状态 `PENDING_REVIEW`。
+3. 运营后台「提现审核」通过后状态 `APPROVED`，打款任务每 15 秒扫描并调用渠道：
+   - 支付宝：`alipay.fund.trans.uni.transfer`，同步返回 + 定时查单。
+   - 微信：`POST /v3/fund-app/mch-transfer/transfer-bills`；返回 `WAIT_USER_CONFIRM` 时，用户需在微信客户端确认收款。
+4. 成功 → `SUCCESS`，扣除冻结余额；失败/驳回 → `FAILED / REJECTED`，冻结余额退回可用余额。
+5. 用户可取消 `PENDING_REVIEW` 的提现，资金立即退回。
+
+配置开关：`ALIPAY_TRANSFER_ENABLED`（要求 `ALIPAY_ENABLED=true`）、`WECHAT_TRANSFER_ENABLED`（复用微信支付商户参数）。未开启时对应渠道走模拟打款，后台显示「模拟」标签。
+
+> 真实微信零钱提现需要商户号开通「商家转账」，并由用户在微信内确认收款。网站只负责发起、查单和展示状态；超过 24 小时未确认，微信会关闭转账单并原路退回。
 
 ### 阿里云短信验证码
 
@@ -432,13 +476,22 @@ WECHAT_FRONTEND_REDIRECT_URL=https://your-frontend-domain/login
 | `GET /api/orders` | order | 我的订单 |
 | `GET /api/orders/summary` | order | 我的资产/收益汇总 |
 | `POST /api/orders/{orderNo}/pay` | order | 发起支付 |
-| `POST /api/wallet/recharges` | order | 创建余额充值单 |
+| `POST /api/wallet/recharges` | order | 创建余额充值单（支付宝/微信） |
 | `GET /api/wallet/recharges` | order | 我的充值记录 |
-| `POST /api/payments/{paymentNo}/sync` | order | 主动查询支付宝支付结果 |
+| `POST /api/wallet/withdrawals` | order | 申请提现（支付宝/微信） |
+| `GET /api/wallet/withdrawals` | order | 我的提现记录 |
+| `POST /api/wallet/withdrawals/{no}/cancel` | order | 取消待审核提现并解冻 |
+| `POST /api/wallet/withdrawals/{no}/sync` | order | 主动刷新提现打款状态 |
+| `POST /api/payments/{paymentNo}/sync` | order | 主动查询支付宝/微信支付结果 |
 | `POST /api/payments/alipay/notify` | order | 支付宝异步通知（匿名 + RSA2 验签） |
-| `POST /api/payments/{paymentNo}/mock-confirm` | order | 模拟支付回调（启用支付宝后禁用） |
-| `GET /api/users/me` | user | 当前用户资料 |
+| `POST /api/payments/wechat/notify` | order | 微信支付回调（匿名 + 验签解密） |
+| `POST /api/payments/wechat/transfer-notify` | order | 微信商家转账回调（匿名 + 验签解密） |
+| `POST /api/payments/{paymentNo}/mock-confirm` | order | 模拟支付回调（真实通道单禁用） |
+| `GET /api/users/me` | user | 当前用户资料（含冻结余额） |
 | `GET /api/admin/dashboard` | admin | 后台聚合指标 |
+| `GET /api/admin/withdrawals` | order | 提现审核列表 |
+| `POST /api/admin/withdrawals/{no}/approve` | order | 审核通过提现 |
+| `POST /api/admin/withdrawals/{no}/reject` | order | 驳回提现并解冻 |
 | `GET /api/admin/users` | user | 用户管理 |
 | `GET /api/admin/products` | product | 产品管理 |
 | `GET /api/admin/orders` | order | 订单管理 |
@@ -496,6 +549,7 @@ bash scripts/smoke-test.sh
 | `ALIPAY_GATEWAY_URL` | 沙箱网关 | 支付宝网关地址 |
 | `ALIPAY_NOTIFY_URL` | `http://localhost:9000/api/payments/alipay/notify` | 异步通知地址 |
 | `ALIPAY_SIGN_TYPE` | `RSA2` | 签名算法 |
+| `ALIPAY_TRANSFER_ENABLED` | `false` | 是否启用支付宝提现（要求同时启用支付宝支付） |
 | `ALIYUN_SMS_ENABLED` | `false` | 是否启用阿里云短信 |
 | `ALIYUN_ACCESS_KEY_ID` | 空 | 阿里云 AccessKeyId |
 | `ALIYUN_ACCESS_KEY_SECRET` | 空 | 阿里云 AccessKeySecret |
@@ -507,13 +561,28 @@ bash scripts/smoke-test.sh
 | `WECHAT_APP_SECRET` | 空 | 微信开放平台 AppSecret |
 | `WECHAT_CALLBACK_URL` | 本地回调 | 微信授权回调地址 |
 | `WECHAT_FRONTEND_REDIRECT_URL` | `http://localhost:5173/login` | 授权完成后前端跳转地址 |
+| `WECHAT_PAY_ENABLED` | `false` | 是否启用微信 Native 扫码充值 |
+| `WECHAT_TRANSFER_ENABLED` | `false` | 是否启用微信商家转账提现 |
+| `WECHAT_PAY_APP_ID` | 复用 `WECHAT_APP_ID` | 微信支付 AppID，建议与登录 AppID 一致 |
+| `WECHAT_PAY_MCH_ID` | 空 | 微信支付商户号 |
+| `WECHAT_PAY_API_V3_KEY` | 空 | API v3 密钥（32 位） |
+| `WECHAT_PAY_MERCHANT_SERIAL_NO` | 空 | 商户 API 证书序列号 |
+| `WECHAT_PAY_PRIVATE_KEY(_PATH)` | 空 | 商户私钥内容/文件路径 |
+| `WECHAT_PAY_NOTIFY_URL` | 本地回调 | Native 支付回调地址 |
+| `WECHAT_PAY_TRANSFER_NOTIFY_URL` | 本地回调 | 商家转账回调地址 |
+| `WECHAT_TRANSFER_SCENE_ID` | 空 | 商家转账场景 ID |
+| `WECHAT_TRANSFER_SCENE_INFO_TYPE` | `岗位类型` | 场景报备信息类型（以商户平台为准） |
+| `WECHAT_TRANSFER_SCENE_INFO_CONTENT` | `其他` | 场景报备信息内容（以商户平台为准） |
+| `WITHDRAWAL_SCAN_MS` | `15000` | 提现打款任务扫描间隔 |
 
 ---
 
 ## 已知边界（演示项目）
 
-- 支付宝沙箱、阿里云短信、微信登录均需要各自平台的应用参数；未配置时分别回退模拟支付、演示验证码、隐藏微信入口。
-- 支付宝退款与微信支付尚未实现；余额充值已接入，余额直接购买理财暂未开放。
+- 支付宝沙箱、微信支付、阿里云短信、微信登录均需要各自平台的应用参数；未配置时分别回退模拟支付/模拟打款、演示验证码、隐藏微信入口。
+- 微信零钱真实提现需要商户号开通「商家转账」，且用户必须在微信客户端确认收款；网站只负责发起、查单和展示状态。微信登录 AppID 与支付 AppID 不一致时，需要额外的 openid 绑定流程（本期未实现）。
+- 支付宝提现需要应用开通「单笔转账到支付宝账户」权限；未开通时对应渠道走模拟打款。
+- 支付宝退款、余额直接购买理财暂未开放；微信支付仅接入 Native 充值与商家转账，不含 JSAPI/小程序支付。
 - 短信验证码、微信 state/ticket 存储在单机内存中，重启失效；多实例部署应使用 Redis。
 - JWT 为无状态令牌，暂未实现刷新令牌、黑名单与强制下线。
 - Eureka 为单节点，未接入 Spring Cloud Config、Bus、链路追踪与集中日志。
