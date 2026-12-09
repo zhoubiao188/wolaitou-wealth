@@ -166,6 +166,50 @@ export interface HelpPayload {
   enabled?: boolean
 }
 
+export type WithdrawalStatus =
+  | 'PENDING_REVIEW'
+  | 'APPROVED'
+  | 'PROCESSING'
+  | 'WAIT_USER_CONFIRM'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'REJECTED'
+  | 'CANCELLED'
+
+export type WithdrawalChannel = 'ALIPAY' | 'WECHAT'
+
+export interface AdminWithdrawalView {
+  id: number
+  withdrawalNo: string
+  userId: number
+  username?: string | null
+  amount: number
+  channel: WithdrawalChannel
+  account?: string | null
+  realName?: string | null
+  mode: 'MOCK' | 'REAL'
+  status: WithdrawalStatus
+  reviewerName?: string | null
+  reviewRemark?: string | null
+  reviewedAt?: string | null
+  transferNo?: string | null
+  transferBillNo?: string | null
+  packageInfo?: string | null
+  failReason?: string | null
+  transferRequestedAt?: string | null
+  retryCount?: number | null
+  createdAt: string
+  updatedAt?: string
+}
+
+export interface WithdrawalQuery {
+  keyword?: string
+  status?: string
+  channel?: string
+  page?: number
+  size?: number
+}
+
 export interface DashboardOverview {
   totalUsers: number
   activeUsers: number

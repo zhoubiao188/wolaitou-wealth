@@ -9,21 +9,34 @@ import { orderApi } from '@/api/orders'
 import { walletApi } from '@/api/wallet'
 import { userApi } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
-import type { OrderStatus, OrderSummary, OrderView, PaymentView, RechargeView, UserProfile } from '@/types'
+import type {
+  OrderStatus,
+  OrderSummary,
+  OrderView,
+  PaymentView,
+  RechargeChannel,
+  RechargeView,
+  UserProfile,
+  WithdrawalChannel,
+  WithdrawalStatus,
+  WithdrawalView
+} from '@/types'
 
 const auth = useAuthStore()
 const route = useRoute()
 
 const orderStatuses: OrderStatus[] = ['PENDING_PAYMENT', 'PAID', 'EARNING', 'COMPLETED', 'CANCELLED']
 const initialStatus = typeof route.query.status === 'string' ? route.query.status : ''
-const activeTab = ref<'orders' | 'recharge' | 'profile' | 'security'>(
+const activeTab = ref<'orders' | 'recharge' | 'withdraw' | 'profile' | 'security'>(
   route.query.tab === 'profile'
     ? 'profile'
     : route.query.tab === 'security'
       ? 'security'
       : route.query.tab === 'recharge'
         ? 'recharge'
-        : 'orders'
+        : route.query.tab === 'withdraw'
+          ? 'withdraw'
+          : 'orders'
 )
 const profile = ref<UserProfile | null>(null)
 const summary = ref<OrderSummary | null>(null)
@@ -59,9 +72,34 @@ const rechargeStatusMeta: Record<string, { label: string; className: string }> =
 
 const rechargeOpen = ref(false)
 const rechargeAmount = ref(1000)
+const rechargeChannel = ref<RechargeChannel>('ALIPAY')
 const rechargeSubmitting = ref(false)
 const lastRechargeAmount = ref(1000)
+const lastRechargeChannel = ref<RechargeChannel>('ALIPAY')
 const quickAmounts = [100, 500, 1000, 5000]
+
+const withdrawals = ref<WithdrawalView[]>([])
+const withdrawalTotal = ref(0)
+const withdrawalPage = ref(1)
+const withdrawalSize = 6
+const withdrawalLoading = ref(false)
+const withdrawalStatusMeta: Record<WithdrawalStatus, { label: string; className: string }> = {
+  PENDING_REVIEW: { label: '审核中', className: 'status--pending' },
+  APPROVED: { label: '待打款', className: 'status--paid' },
+  PROCESSING: { label: '打款中', className: 'status--paid' },
+  WAIT_USER_CONFIRM: { label: '待微信确认', className: 'status--pending' },
+  SUCCESS: { label: '已到账', className: 'status--earning' },
+  FAILED: { label: '打款失败', className: 'status--cancelled' },
+  REJECTED: { label: '已驳回', className: 'status--cancelled' },
+  CANCELLED: { label: '已取消', className: 'status--cancelled' }
+}
+
+const withdrawOpen = ref(false)
+const withdrawAmount = ref(100)
+const withdrawChannel = ref<WithdrawalChannel>('ALIPAY')
+const withdrawAccount = ref('')
+const withdrawRealName = ref('')
+const withdrawSubmitting = ref(false)
 
 const statusOptions: Array<{ label: string; value: OrderStatus | '' }> = [
   { label: '全部订单', value: '' },
@@ -99,6 +137,9 @@ const investedText = computed(() =>
 )
 const balanceText = computed(() =>
   Number(profile.value?.balance || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
+)
+const frozenText = computed(() =>
+  Number(profile.value?.frozenBalance || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
 )
 const interestText = computed(() =>
   Number(summary.value?.expectedInterest || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
@@ -154,6 +195,25 @@ async function loadRecharges() {
   }
 }
 
+async function loadWithdrawals() {
+  withdrawalLoading.value = true
+  try {
+    const result = await walletApi.listWithdrawals(withdrawalPage.value, withdrawalSize)
+    withdrawals.value = result.items
+    withdrawalTotal.value = result.total
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '提现记录加载失败')
+    withdrawals.value = []
+    withdrawalTotal.value = 0
+  } finally {
+    withdrawalLoading.value = false
+  }
+}
+
+function channelLabel(channel: RechargeChannel | WithdrawalChannel | string) {
+  return channel === 'WECHAT' ? '微信' : '支付宝'
+}
+
 async function loadOrders() {
   ordersLoading.value = true
   try {
@@ -188,6 +248,11 @@ function changePage(next: number) {
 function changeRechargePage(next: number) {
   rechargePage.value = next
   loadRecharges()
+}
+
+function changeWithdrawalPage(next: number) {
+  withdrawalPage.value = next
+  loadWithdrawals()
 }
 
 async function saveProfile() {
@@ -278,11 +343,15 @@ async function cancelOrder(order: OrderView) {
 }
 
 async function handlePaid() {
+  rechargeOpen.value = false
+  withdrawOpen.value = false
   await Promise.all([loadOrders(), loadSummary(), loadProfile(), loadRecharges()])
 }
 
 function handlePayDone() {
   payOpen.value = false
+  rechargeOpen.value = false
+  withdrawOpen.value = false
   loadOrders()
   loadSummary()
   loadProfile()
@@ -291,6 +360,7 @@ function handlePayDone() {
 
 function openRecharge() {
   rechargeAmount.value = 1000
+  rechargeChannel.value = 'ALIPAY'
   rechargeOpen.value = true
 }
 
@@ -304,7 +374,8 @@ async function submitRecharge() {
   rechargeSubmitting.value = true
   try {
     lastRechargeAmount.value = amount
-    const payInfo = await walletApi.createRecharge(amount)
+    lastRechargeChannel.value = rechargeChannel.value
+    const payInfo = await walletApi.createRecharge(amount, rechargeChannel.value)
     payingOrder.value = null
     payment.value = payInfo
     rechargeOpen.value = false
@@ -313,6 +384,90 @@ async function submitRecharge() {
     ElMessage.error(error instanceof Error ? error.message : '发起充值失败')
   } finally {
     rechargeSubmitting.value = false
+  }
+}
+
+function openWithdraw() {
+  const available = Number(profile.value?.balance || 0)
+  withdrawAmount.value = Math.min(100, available) || 1
+  withdrawChannel.value = 'ALIPAY'
+  withdrawAccount.value = ''
+  withdrawRealName.value = ''
+  withdrawOpen.value = true
+}
+
+function setWithdrawAmount(value: number | 'all') {
+  const available = Number(profile.value?.balance || 0)
+  withdrawAmount.value = value === 'all' ? available : Math.min(value, available)
+}
+
+async function submitWithdrawal() {
+  if (withdrawSubmitting.value) return
+  const amount = Number(withdrawAmount.value)
+  if (!Number.isFinite(amount) || amount < 1 || amount > 50000) {
+    ElMessage.warning('单次提现金额需在 1 - 50,000 元之间')
+    return
+  }
+  if (amount > Number(profile.value?.balance || 0)) {
+    ElMessage.warning('提现金额不能超过可用余额')
+    return
+  }
+  if (withdrawChannel.value === 'ALIPAY' && !withdrawAccount.value.trim()) {
+    ElMessage.warning('请填写支付宝账号')
+    return
+  }
+  if (withdrawChannel.value === 'WECHAT') {
+    if (!profile.value?.wechatBound) {
+      ElMessage.warning('当前账户未绑定微信，请先使用微信登录')
+      return
+    }
+    if (amount >= 2000 && !withdrawRealName.value.trim()) {
+      ElMessage.warning('微信提现 2,000 元及以上需填写真实姓名')
+      return
+    }
+  }
+  withdrawSubmitting.value = true
+  try {
+    await walletApi.createWithdrawal({
+      amount,
+      channel: withdrawChannel.value,
+      account: withdrawChannel.value === 'ALIPAY' ? withdrawAccount.value.trim() : undefined,
+      realName: withdrawRealName.value.trim() || undefined
+    })
+    withdrawOpen.value = false
+    ElMessage.success('提现申请已提交，等待管理员审核')
+    await Promise.all([loadProfile(), loadWithdrawals()])
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '提交提现申请失败')
+  } finally {
+    withdrawSubmitting.value = false
+  }
+}
+
+async function cancelWithdrawal(item: WithdrawalView) {
+  try {
+    await ElMessageBox.confirm(
+      `确认取消提现 ${item.withdrawalNo} 吗？取消后冻结金额将退回可用余额。`,
+      '取消提现',
+      { confirmButtonText: '确认取消', cancelButtonText: '再想想', type: 'warning' }
+    )
+    await walletApi.cancelWithdrawal(item.withdrawalNo)
+    ElMessage.success('提现已取消，资金已退回')
+    await Promise.all([loadProfile(), loadWithdrawals()])
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error instanceof Error ? error.message : '取消提现失败')
+    }
+  }
+}
+
+async function syncWithdrawal(item: WithdrawalView) {
+  try {
+    await walletApi.syncWithdrawal(item.withdrawalNo)
+    await Promise.all([loadProfile(), loadWithdrawals()])
+    ElMessage.success('提现状态已刷新')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '刷新提现状态失败')
   }
 }
 
@@ -325,7 +480,7 @@ async function retryPayment() {
     payOpen.value = false
     await nextTick()
     try {
-      const payInfo = await walletApi.createRecharge(lastRechargeAmount.value)
+      const payInfo = await walletApi.createRecharge(lastRechargeAmount.value, lastRechargeChannel.value)
       payment.value = payInfo
       payOpen.value = true
     } catch (error) {
@@ -337,6 +492,7 @@ async function retryPayment() {
 watch(activeTab, (tab) => {
   if (tab === 'orders') loadOrders()
   if (tab === 'recharge') loadRecharges()
+  if (tab === 'withdraw') loadWithdrawals()
 })
 
 watch(
@@ -359,6 +515,8 @@ onMounted(() => {
   loadSummary()
   if (activeTab.value === 'recharge') {
     loadRecharges()
+  } else if (activeTab.value === 'withdraw') {
+    loadWithdrawals()
   } else {
     loadOrders()
   }
@@ -401,8 +559,14 @@ onMounted(() => {
           <span class="asset-card__label">账户余额（元）</span>
           <strong class="asset-card__value asset-card__value--ink">{{ balanceText }}</strong>
           <div class="wallet-card__foot">
-            <span class="asset-card__hint">支付宝沙箱充值，实时到账</span>
-            <button class="wallet-card__btn" type="button" @click="openRecharge">充值</button>
+            <span class="asset-card__hint">
+              可用余额
+              <template v-if="Number(profile?.frozenBalance || 0) > 0"> · 冻结中 ¥{{ frozenText }}</template>
+            </span>
+            <div class="wallet-card__actions">
+              <button class="wallet-card__btn" type="button" @click="openRecharge">充值</button>
+              <button class="wallet-card__btn wallet-card__btn--ghost" type="button" @click="openWithdraw">提现</button>
+            </div>
           </div>
         </div>
       </section>
@@ -433,6 +597,12 @@ onMounted(() => {
                 <path d="M3 10h18M16 14h2" stroke-linecap="round" />
               </svg>
               充值记录
+            </button>
+            <button type="button" :class="{ 'is-active': activeTab === 'withdraw' }" @click="activeTab = 'withdraw'">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M12 19V5M6 11l6-6 6 6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              提现记录
             </button>
             <button type="button" :class="{ 'is-active': activeTab === 'profile' }" @click="activeTab = 'profile'">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -563,7 +733,7 @@ onMounted(() => {
             <div class="content-head">
               <div>
                 <h2>充值记录</h2>
-                <p>通过支付宝沙箱充值，支付成功后余额实时到账。</p>
+                <p>支持支付宝/微信扫码充值，支付成功后余额实时到账。</p>
               </div>
               <button class="refresh-btn" type="button" :disabled="rechargeLoading" @click="loadRecharges">刷新</button>
             </div>
@@ -576,7 +746,7 @@ onMounted(() => {
               <div v-for="item in recharges" :key="item.rechargeNo" class="recharge-item">
                 <div class="recharge-item__main">
                   <strong>¥ {{ money(item.amount) }}</strong>
-                  <span>{{ item.rechargeNo }}</span>
+                  <span>{{ item.rechargeNo }} · {{ channelLabel(item.channel) }}</span>
                 </div>
                 <div class="recharge-item__meta">
                   <span class="status" :class="rechargeStatusMeta[item.status]?.className || 'status--completed'">
@@ -595,7 +765,7 @@ onMounted(() => {
                 </svg>
               </div>
               <h3>还没有充值记录</h3>
-              <p>使用支付宝沙箱充值，余额可用于后续理财。</p>
+              <p>支持支付宝/微信扫码充值，余额可用于后续理财。</p>
               <button class="btn btn--primary btn--sm" type="button" @click="openRecharge">立即充值</button>
             </div>
 
@@ -607,6 +777,93 @@ onMounted(() => {
                 :page-size="rechargeSize"
                 :current-page="rechargePage"
                 @current-change="changeRechargePage"
+              />
+            </div>
+          </template>
+
+          <template v-else-if="activeTab === 'withdraw'">
+            <div class="content-head">
+              <div>
+                <h2>提现记录</h2>
+                <p>提现申请需管理员审核，审核通过后自动打款；驳回或失败会退回余额。</p>
+              </div>
+              <div class="content-head__actions">
+                <button class="refresh-btn" type="button" :disabled="withdrawalLoading" @click="loadWithdrawals">刷新</button>
+                <button class="btn btn--primary btn--sm" type="button" @click="openWithdraw">申请提现</button>
+              </div>
+            </div>
+
+            <div v-if="withdrawalLoading" class="order-list">
+              <div v-for="index in 3" :key="index" class="order-skeleton skeleton" />
+            </div>
+
+            <div v-else-if="withdrawals.length" class="withdrawal-list">
+              <article v-for="item in withdrawals" :key="item.withdrawalNo" class="withdrawal-item">
+                <div class="withdrawal-item__head">
+                  <div class="withdrawal-item__title">
+                    <strong>¥ {{ money(item.amount) }}</strong>
+                    <span>
+                      {{ item.withdrawalNo }} · {{ channelLabel(item.channel) }}
+                      <template v-if="item.mock"> · 模拟打款</template>
+                    </span>
+                  </div>
+                  <span class="status" :class="withdrawalStatusMeta[item.status].className">
+                    {{ withdrawalStatusMeta[item.status].label }}
+                  </span>
+                </div>
+                <div class="withdrawal-item__meta">
+                  <span>申请时间 {{ dateText(item.createdAt) }}</span>
+                  <span v-if="item.reviewedAt">审核时间 {{ dateText(item.reviewedAt) }}</span>
+                  <span v-if="item.accountMasked">到账账号 {{ item.accountMasked }}</span>
+                </div>
+                <p v-if="item.status === 'WAIT_USER_CONFIRM'" class="withdrawal-tip">
+                  请打开微信完成收款确认，确认后回到本页刷新状态。
+                </p>
+                <p v-if="item.reviewRemark" class="withdrawal-reason">审核备注：{{ item.reviewRemark }}</p>
+                <p v-if="item.failReason" class="withdrawal-reason">失败原因：{{ item.failReason }}</p>
+                <div
+                  v-if="item.status === 'PENDING_REVIEW' || item.status === 'PROCESSING' || item.status === 'WAIT_USER_CONFIRM'"
+                  class="withdrawal-item__actions"
+                >
+                  <button
+                    v-if="item.status === 'PENDING_REVIEW'"
+                    class="btn btn--ghost btn--sm"
+                    type="button"
+                    @click="cancelWithdrawal(item)"
+                  >
+                    取消提现
+                  </button>
+                  <button
+                    v-if="item.status === 'PROCESSING' || item.status === 'WAIT_USER_CONFIRM'"
+                    class="btn btn--ghost btn--sm"
+                    type="button"
+                    @click="syncWithdrawal(item)"
+                  >
+                    刷新状态
+                  </button>
+                </div>
+              </article>
+            </div>
+
+            <div v-else class="empty-state">
+              <div class="empty-state__icon">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M12 19V5M6 11l6-6 6 6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <h3>还没有提现记录</h3>
+              <p>审核通过后自动打款，支持支付宝与微信零钱。</p>
+              <button class="btn btn--primary btn--sm" type="button" @click="openWithdraw">申请提现</button>
+            </div>
+
+            <div v-if="withdrawalTotal > withdrawalSize" class="pagination">
+              <el-pagination
+                background
+                layout="prev, pager, next"
+                :total="withdrawalTotal"
+                :page-size="withdrawalSize"
+                :current-page="withdrawalPage"
+                @current-change="changeWithdrawalPage"
               />
             </div>
           </template>
@@ -711,14 +968,89 @@ onMounted(() => {
             {{ amount }} 元
           </button>
         </div>
+        <p class="recharge-box__label">支付方式</p>
+        <el-radio-group v-model="rechargeChannel" class="recharge-box__channels">
+          <el-radio-button value="ALIPAY">支付宝</el-radio-button>
+          <el-radio-button value="WECHAT">微信支付</el-radio-button>
+        </el-radio-group>
         <p class="recharge-box__tip">
-          通过支付宝沙箱完成充值，支付成功后余额实时到账。单次充值限额 1 - 50,000 元。
+          支持支付宝/微信扫码充值，支付成功后余额实时到账。未配置真实商户参数时自动使用模拟支付，单次限额 1 - 50,000 元。
         </p>
       </div>
       <template #footer>
         <button class="btn btn--ghost btn--sm" type="button" @click="rechargeOpen = false">取消</button>
         <button class="btn btn--primary btn--sm" type="button" :disabled="rechargeSubmitting" @click="submitRecharge">
           {{ rechargeSubmitting ? '正在创建支付单…' : '去充值' }}
+        </button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="withdrawOpen" title="申请提现" width="460px" align-center append-to-body>
+      <div class="recharge-box">
+        <p class="recharge-box__label">提现金额</p>
+        <div class="recharge-box__amount">
+          <span>¥</span>
+          <el-input-number
+            v-model="withdrawAmount"
+            :min="1"
+            :max="Math.max(1, Number(profile?.balance || 0))"
+            :precision="2"
+            :step="100"
+            controls-position="right"
+          />
+        </div>
+        <div class="recharge-box__quick">
+          <button type="button" @click="setWithdrawAmount(100)">100 元</button>
+          <button type="button" @click="setWithdrawAmount(500)">500 元</button>
+          <button type="button" @click="setWithdrawAmount(1000)">1,000 元</button>
+          <button type="button" @click="setWithdrawAmount('all')">全部提现</button>
+        </div>
+        <p class="withdraw-box__available">可用余额 ¥{{ balanceText }}<template v-if="Number(profile?.frozenBalance || 0) > 0"> · 冻结中 ¥{{ frozenText }}</template></p>
+
+        <p class="recharge-box__label">提现方式</p>
+        <el-radio-group v-model="withdrawChannel" class="recharge-box__channels">
+          <el-radio-button value="ALIPAY">支付宝</el-radio-button>
+          <el-radio-button value="WECHAT">微信零钱</el-radio-button>
+        </el-radio-group>
+
+        <template v-if="withdrawChannel === 'ALIPAY'">
+          <el-form label-position="top" class="withdraw-form" @submit.prevent>
+            <el-form-item label="支付宝账号">
+              <el-input v-model="withdrawAccount" placeholder="手机号或邮箱" />
+            </el-form-item>
+            <el-form-item label="真实姓名（选填）">
+              <el-input v-model="withdrawRealName" placeholder="用于大额转账校验" />
+            </el-form-item>
+          </el-form>
+        </template>
+        <template v-else>
+          <p class="withdraw-box__notice" :class="{ 'is-warning': !profile?.wechatBound }">
+            {{
+              profile?.wechatBound
+                ? '将提现到当前绑定的微信零钱。审核通过后需在微信内确认收款。'
+                : '当前账户未绑定微信，请先使用微信登录后再申请微信提现。'
+            }}
+          </p>
+          <el-form v-if="withdrawAmount >= 2000" label-position="top" class="withdraw-form" @submit.prevent>
+            <el-form-item label="真实姓名">
+              <el-input v-model="withdrawRealName" placeholder="微信实名姓名" />
+            </el-form-item>
+          </el-form>
+        </template>
+
+        <p class="recharge-box__tip">
+          提交后资金将冻结；审核通过后自动打款，驳回或失败会退回可用余额。
+        </p>
+      </div>
+      <template #footer>
+        <button class="btn btn--ghost btn--sm" type="button" @click="withdrawOpen = false">取消</button>
+        <button
+          class="btn btn--primary btn--sm"
+          type="button"
+          :disabled="withdrawSubmitting || (withdrawChannel === 'WECHAT' && !profile?.wechatBound)"
+          @click="submitWithdrawal"
+        >
+          {{ withdrawSubmitting ? '正在提交…' : '提交提现申请' }}
         </button>
       </template>
     </el-dialog>
@@ -1482,5 +1814,125 @@ onMounted(() => {
   .account-nav {
     grid-template-columns: 1fr;
   }
+}
+
+.wallet-card__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.wallet-card__btn--ghost {
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.wallet-card__btn--ghost:hover {
+  background: #f5f7fa;
+}
+
+.content-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.recharge-box__channels {
+  margin-top: 10px;
+}
+
+.withdraw-box__available {
+  margin-top: 8px;
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+.withdraw-box__notice {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #d9e7fa;
+  border-radius: 2px;
+  background: #f7fbff;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.withdraw-box__notice.is-warning {
+  border-color: #f3d9c4;
+  background: #fff8f0;
+  color: #9a5b18;
+}
+
+.withdraw-form {
+  margin-top: 14px;
+}
+
+.withdrawal-list {
+  display: grid;
+  gap: 12px;
+}
+
+.withdrawal-item {
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: #fff;
+}
+
+.withdrawal-item__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.withdrawal-item__title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.withdrawal-item__title strong {
+  font-family: var(--font-mono);
+  font-size: 22px;
+}
+
+.withdrawal-item__title span {
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+.withdrawal-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+.withdrawal-tip,
+.withdrawal-reason {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 2px;
+  background: #f7f9fc;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.withdrawal-tip {
+  border-left: 2px solid var(--gold);
+}
+
+.withdrawal-reason {
+  border-left: 2px solid var(--rose);
+}
+
+.withdrawal-item__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
 }
 </style>

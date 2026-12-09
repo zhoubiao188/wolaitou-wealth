@@ -34,7 +34,7 @@ spring:
         - id: wlt-admin-orders
           uri: lb://wlt-order-service
           predicates:
-            - Path=/api/admin/orders/**
+            - Path=/api/admin/orders/**,/api/admin/withdrawals/**
         - id: wlt-content-service
           uri: lb://wlt-content-service
           predicates:

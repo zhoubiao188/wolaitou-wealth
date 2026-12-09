@@ -19,6 +19,11 @@ public class AlipayProperties {
 
     private boolean enabled = false;
 
+    /**
+     * 是否启用支付宝提现（单笔转账）。要求同时启用支付宝支付以复用同一个 AlipayClient。
+     */
+    private boolean transferEnabled = false;
+
     private String appId;
     private String privateKey;
     private String privateKeyPath;
@@ -44,6 +49,9 @@ public class AlipayProperties {
     }
 
     public void validate() {
+        if (transferEnabled && !enabled) {
+            throw new IllegalStateException("支付宝提现已启用，但未启用支付宝支付；请同时设置 ALIPAY_ENABLED=true");
+        }
         if (!enabled) {
             return;
         }

@@ -10,6 +10,8 @@ public record UserProfile(
         String phone,
         String avatar,
         java.math.BigDecimal balance,
+        java.math.BigDecimal frozenBalance,
+        boolean wechatBound,
         Integer status,
         List<String> roles,
         LocalDateTime createdAt,

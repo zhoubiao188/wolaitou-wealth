@@ -5,6 +5,7 @@ import com.wolaitou.common.exception.BusinessException;
 import com.wolaitou.order.client.ProductClient;
 import com.wolaitou.order.client.UserWalletClient;
 import com.wolaitou.order.config.AlipayProperties;
+import com.wolaitou.order.config.WechatPayProperties;
 import com.wolaitou.order.domain.Order;
 import com.wolaitou.order.domain.OrderStatus;
 import com.wolaitou.order.domain.Payment;
@@ -28,6 +29,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -44,6 +46,10 @@ public class PaymentService {
     private static final String PROVIDER_MOCK = "MOCK";
     private static final String PROVIDER_ALIPAY = "ALIPAY";
     private static final String PROVIDER_ALIPAY_SANDBOX = "ALIPAY_SANDBOX";
+    private static final String PROVIDER_WECHAT = "WECHAT";
+
+    private static final String CHANNEL_ALIPAY = "ALIPAY";
+    private static final String CHANNEL_WECHAT = "WECHAT";
 
     private final OrderRepository orderRepository;
     private final RechargeRepository rechargeRepository;
@@ -51,7 +57,9 @@ public class PaymentService {
     private final ProductClient productClient;
     private final UserWalletClient userWalletClient;
     private final AlipayProperties alipayProperties;
+    private final WechatPayProperties wechatPayProperties;
     private final ObjectProvider<AlipayPaymentGateway> alipayGatewayProvider;
+    private final ObjectProvider<WechatPayGateway> wechatGatewayProvider;
 
     public PaymentService(OrderRepository orderRepository,
                           RechargeRepository rechargeRepository,
@@ -59,14 +67,18 @@ public class PaymentService {
                           ProductClient productClient,
                           UserWalletClient userWalletClient,
                           AlipayProperties alipayProperties,
-                          ObjectProvider<AlipayPaymentGateway> alipayGatewayProvider) {
+                          WechatPayProperties wechatPayProperties,
+                          ObjectProvider<AlipayPaymentGateway> alipayGatewayProvider,
+                          ObjectProvider<WechatPayGateway> wechatGatewayProvider) {
         this.orderRepository = orderRepository;
         this.rechargeRepository = rechargeRepository;
         this.paymentRepository = paymentRepository;
         this.productClient = productClient;
         this.userWalletClient = userWalletClient;
         this.alipayProperties = alipayProperties;
+        this.wechatPayProperties = wechatPayProperties;
         this.alipayGatewayProvider = alipayGatewayProvider;
+        this.wechatGatewayProvider = wechatGatewayProvider;
     }
 
     @Transactional
@@ -81,11 +93,11 @@ public class PaymentService {
                     .orElseThrow(() -> BusinessException.conflict("当前订单状态不可支付"));
         }
         return createPendingPayment(userId, BIZ_PRODUCT_ORDER, orderNo, order.getAmount(),
-                order.getProductName(), order.getStatus().name());
+                order.getProductName(), order.getStatus().name(), CHANNEL_ALIPAY);
     }
 
     /**
-     * 余额充值支付。充值单与支付宝支付单通过 bizType=RECHARGE + rechargeNo 关联。
+     * 余额充值支付。充值单与支付单通过 bizType=RECHARGE + rechargeNo 关联。
      */
     @Transactional
     public PaymentView createRechargePayment(Long userId, Recharge recharge) {
@@ -93,7 +105,7 @@ public class PaymentService {
             throw BusinessException.conflict("充值单状态不允许支付");
         }
         return createPendingPayment(userId, BIZ_RECHARGE, recharge.getRechargeNo(), recharge.getAmount(),
-                "账户充值", recharge.getStatus().name());
+                "账户充值", recharge.getStatus().name(), recharge.getChannel());
     }
 
     public PaymentView getPayment(Long userId, String paymentNo) {
@@ -103,18 +115,31 @@ public class PaymentService {
     }
 
     /**
-     * 主动查单：本地开发时支付宝异步通知无法访问 localhost，前端通过此接口轮询支付结果。
+     * 主动查单：本地开发时异步通知无法访问 localhost，前端通过此接口轮询支付结果。
      */
     @Transactional
     public PaymentView syncPayment(Long userId, String paymentNo) {
         Payment payment = paymentRepository.findByPaymentNoAndUserId(paymentNo, userId)
                 .orElseThrow(() -> BusinessException.notFound("支付单不存在"));
 
-        if (!alipayProperties.isEnabled() || payment.getStatus() != PaymentStatus.PENDING) {
+        if (payment.getStatus() != PaymentStatus.PENDING) {
+            return toView(payment, resolveBizStatus(payment));
+        }
+        if (PROVIDER_WECHAT.equals(payment.getProvider())) {
+            if (!wechatPayProperties.isEnabled()) {
+                return toView(payment, resolveBizStatus(payment));
+            }
+            WechatPayGateway.TradeQueryResult result = requireWechatGateway().query(paymentNo);
+            if (result.paid()) {
+                markPaid(payment, result.tradeNo(), result.buyerId());
+            }
+            return toView(payment, resolveBizStatus(payment));
+        }
+        if (!isAlipayProvider(payment.getProvider()) || !alipayProperties.isEnabled()) {
             return toView(payment, resolveBizStatus(payment));
         }
 
-        AlipayPaymentGateway gateway = requireGateway();
+        AlipayPaymentGateway gateway = requireAlipayGateway();
         AlipayPaymentGateway.TradeQueryResult result = gateway.query(paymentNo);
         if (result.paid()) {
             markPaid(payment, result.tradeNo(), result.buyerId());
@@ -123,18 +148,18 @@ public class PaymentService {
     }
 
     /**
-     * 演示环境的模拟支付成功回调。启用支付宝后此接口会被禁用。
+     * 演示环境的模拟支付成功回调。只允许 MOCK 支付单，真实通道单一律拒绝。
      */
     @Transactional
     public PaymentView mockConfirm(Long userId, String paymentNo) {
-        if (alipayProperties.isEnabled()) {
-            throw BusinessException.forbidden("当前已启用支付宝支付，模拟支付已禁用");
-        }
         Payment payment = paymentRepository.findByPaymentNoAndUserId(paymentNo, userId)
                 .orElseThrow(() -> BusinessException.notFound("支付单不存在"));
 
         if (payment.getStatus() == PaymentStatus.SUCCESS) {
             return toView(payment, resolveBizStatus(payment));
+        }
+        if (!PROVIDER_MOCK.equals(payment.getProvider())) {
+            throw BusinessException.forbidden("当前支付单使用真实支付通道，模拟支付已禁用");
         }
         if (payment.getStatus() != PaymentStatus.PENDING) {
             throw BusinessException.conflict("支付单已失效，请重新发起支付");
@@ -160,7 +185,7 @@ public class PaymentService {
             log.warn("收到支付宝异步通知，但当前未启用支付宝支付");
             return "failure";
         }
-        AlipayPaymentGateway gateway = requireGateway();
+        AlipayPaymentGateway gateway = requireAlipayGateway();
         if (!gateway.verifyNotify(params)) {
             log.warn("支付宝异步通知验签失败 outTradeNo={}", params.get("out_trade_no"));
             return "failure";
@@ -212,18 +237,79 @@ public class PaymentService {
         return "success";
     }
 
+    /**
+     * 微信支付 Native 异步通知。返回 SUCCESS / FAIL 给微信。
+     */
+    @Transactional
+    public String handleWechatNotify(WechatPayGateway.TransactionNotify notify) {
+        if (!wechatPayProperties.isEnabled()) {
+            log.warn("收到微信支付通知，但当前未启用微信支付");
+            return "FAIL";
+        }
+        if (notify == null
+                || !wechatPayProperties.getAppId().equals(notify.getAppid())
+                || !wechatPayProperties.getMchId().equals(notify.getMchid())) {
+            log.error("微信支付通知 appid/mchid 不匹配");
+            return "FAIL";
+        }
+        if (!"SUCCESS".equals(notify.getTradeState())) {
+            log.info("微信支付通知非成功状态 outTradeNo={} state={}",
+                    notify.getOutTradeNo(), notify.getTradeState());
+            return "SUCCESS";
+        }
+        Payment payment = paymentRepository.findByPaymentNo(notify.getOutTradeNo()).orElse(null);
+        if (payment == null) {
+            log.warn("微信支付通知对应的支付单不存在 outTradeNo={}", notify.getOutTradeNo());
+            return "FAIL";
+        }
+        if (!PROVIDER_WECHAT.equals(payment.getProvider())) {
+            log.error("支付单不是微信通道，拒绝通知 outTradeNo={} provider={}",
+                    notify.getOutTradeNo(), payment.getProvider());
+            return "FAIL";
+        }
+        if (payment.getStatus() == PaymentStatus.SUCCESS) {
+            return "SUCCESS";
+        }
+        Integer notifyTotal = notify.getAmount() == null ? null : notify.getAmount().getTotal();
+        if (notifyTotal == null) {
+            log.error("微信支付通知缺少金额 outTradeNo={}", notify.getOutTradeNo());
+            return "FAIL";
+        }
+        int expectedTotal;
+        try {
+            expectedTotal = payment.getAmount().movePointRight(2).intValueExact();
+        } catch (ArithmeticException ex) {
+            log.error("支付单金额精度异常 paymentNo={} amount={}", payment.getPaymentNo(), payment.getAmount());
+            return "FAIL";
+        }
+        if (expectedTotal != notifyTotal) {
+            log.error("微信支付通知金额不匹配 outTradeNo={} expected={} actual={}",
+                    notify.getOutTradeNo(), expectedTotal, notifyTotal);
+            return "FAIL";
+        }
+        String buyerId = notify.getPayer() == null ? null : notify.getPayer().getOpenid();
+        markPaid(payment, notify.getTransactionId(), buyerId);
+        log.info("微信支付通知处理成功 outTradeNo={} transactionId={}",
+                notify.getOutTradeNo(), notify.getTransactionId());
+        return "SUCCESS";
+    }
+
     private PaymentView createPendingPayment(Long userId,
                                              String bizType,
                                              String bizNo,
                                              BigDecimal amount,
                                              String subjectSuffix,
-                                             String bizStatus) {
+                                             String bizStatus,
+                                             String channel) {
+        String normalizedChannel = normalizeChannel(channel);
+        String desiredProvider = providerForChannel(normalizedChannel);
+
         Payment existing = paymentRepository
                 .findFirstByOrderNoAndBizTypeAndStatusOrderByCreatedAtDesc(bizNo, bizType, PaymentStatus.PENDING)
                 .orElse(null);
         if (existing != null) {
-            boolean providerMismatch = alipayProperties.isEnabled() && !isAlipayProvider(existing.getProvider());
-            boolean missingQrCode = alipayProperties.isEnabled() && !StringUtils.hasText(existing.getQrCode());
+            boolean providerMismatch = !desiredProvider.equals(existing.getProvider());
+            boolean missingQrCode = isRealProvider(desiredProvider) && !StringUtils.hasText(existing.getQrCode());
             if (!isExpired(existing) && !providerMismatch && !missingQrCode) {
                 return toView(existing, bizStatus);
             }
@@ -236,15 +322,26 @@ public class PaymentService {
         payment.setOrderNo(bizNo);
         payment.setBizType(bizType);
         payment.setUserId(userId);
-        payment.setChannel("ALIPAY");
-        payment.setProvider(currentProvider());
+        payment.setChannel(normalizedChannel);
+        payment.setProvider(desiredProvider);
         payment.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
         payment.setStatus(PaymentStatus.PENDING);
         Payment saved = paymentRepository.save(payment);
 
-        if (alipayProperties.isEnabled()) {
-            AlipayPaymentGateway gateway = requireGateway();
+        if (CHANNEL_ALIPAY.equals(normalizedChannel) && alipayProperties.isEnabled()) {
+            AlipayPaymentGateway gateway = requireAlipayGateway();
             AlipayPaymentGateway.QrPayResult result = gateway.precreate(saved, subjectSuffix);
+            saved.setQrCode(result.qrCode());
+            saved = paymentRepository.save(saved);
+        } else if (CHANNEL_WECHAT.equals(normalizedChannel) && wechatPayProperties.isEnabled()) {
+            WechatPayGateway gateway = requireWechatGateway();
+            String subject = wechatPayProperties.getSubjectPrefix() + " · " + subjectSuffix;
+            WechatPayGateway.QrPayResult result = gateway.precreate(
+                    saved.getPaymentNo(),
+                    saved.getAmount(),
+                    subject,
+                    BIZ_RECHARGE
+            );
             saved.setQrCode(result.qrCode());
             saved = paymentRepository.save(saved);
         }
@@ -310,7 +407,7 @@ public class PaymentService {
                 .orElse("UNKNOWN");
     }
 
-    private AlipayPaymentGateway requireGateway() {
+    private AlipayPaymentGateway requireAlipayGateway() {
         AlipayPaymentGateway gateway = alipayGatewayProvider.getIfAvailable();
         if (gateway == null) {
             throw new BusinessException(503, "支付宝支付未启用或配置不完整");
@@ -318,7 +415,22 @@ public class PaymentService {
         return gateway;
     }
 
-    private String currentProvider() {
+    private WechatPayGateway requireWechatGateway() {
+        WechatPayGateway gateway = wechatGatewayProvider.getIfAvailable();
+        if (gateway == null) {
+            throw new BusinessException(503, "微信支付未启用或配置不完整");
+        }
+        return gateway;
+    }
+
+    private String providerForChannel(String channel) {
+        if (CHANNEL_WECHAT.equals(channel)) {
+            return wechatPayProperties.isEnabled() ? PROVIDER_WECHAT : PROVIDER_MOCK;
+        }
+        return currentAlipayProvider();
+    }
+
+    private String currentAlipayProvider() {
         if (!alipayProperties.isEnabled()) {
             return PROVIDER_MOCK;
         }
@@ -326,6 +438,21 @@ public class PaymentService {
         boolean sandbox = gatewayUrl != null
                 && (gatewayUrl.contains("sandbox") || gatewayUrl.contains("alipaydev"));
         return sandbox ? PROVIDER_ALIPAY_SANDBOX : PROVIDER_ALIPAY;
+    }
+
+    private String normalizeChannel(String channel) {
+        if (!StringUtils.hasText(channel)) {
+            return CHANNEL_ALIPAY;
+        }
+        String value = channel.trim().toUpperCase(Locale.ROOT);
+        if (!CHANNEL_ALIPAY.equals(value) && !CHANNEL_WECHAT.equals(value)) {
+            throw BusinessException.badRequest("支付渠道仅支持支付宝或微信");
+        }
+        return value;
+    }
+
+    private boolean isRealProvider(String provider) {
+        return PROVIDER_WECHAT.equals(provider) || isAlipayProvider(provider);
     }
 
     private boolean isAlipayProvider(String provider) {

@@ -25,6 +25,12 @@ public class Recharge extends BaseEntity {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    /**
+     * ALIPAY / WECHAT
+     */
+    @Column(nullable = false, length = 16)
+    private String channel = "ALIPAY";
+
     @Column(nullable = false, precision = 18, scale = 2)
     private BigDecimal amount;
 

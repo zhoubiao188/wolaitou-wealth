@@ -89,7 +89,76 @@ fi
 BALANCE_AFTER="$(curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" "${BASE_URL}/api/users/me" | json "str(d['data']['balance'])")"
 echo "   余额 ${BALANCE_BEFORE} -> ${BALANCE_AFTER}（充值通道 ${RECHARGE_PROVIDER}）"
 
-echo "9. 用户资产汇总"
+echo "9. 微信渠道充值"
+WECHAT_RECHARGE_RESP="$(curl -sf -X POST "${BASE_URL}/api/wallet/recharges" \
+  -H "Authorization: Bearer ${DEMO_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":10,"channel":"WECHAT"}')"
+WECHAT_PAYMENT_NO="$(echo "${WECHAT_RECHARGE_RESP}" | json "d['data']['paymentNo']")"
+WECHAT_PROVIDER="$(echo "${WECHAT_RECHARGE_RESP}" | json "d['data'].get('provider') or 'MOCK'")"
+if [[ "${WECHAT_PROVIDER}" == WECHAT ]]; then
+  echo "   微信真实支付已启用：支付单 ${WECHAT_PAYMENT_NO} 创建成功，需扫码完成"
+else
+  curl -sf -X POST "${BASE_URL}/api/payments/${WECHAT_PAYMENT_NO}/mock-confirm" \
+    -H "Authorization: Bearer ${DEMO_TOKEN}" >/dev/null
+  echo "   微信模拟支付完成"
+fi
+BALANCE_AFTER_WECHAT="$(curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" "${BASE_URL}/api/users/me" | json "str(d['data']['balance'])")"
+echo "   当前可用余额 ${BALANCE_AFTER_WECHAT}（微信通道 ${WECHAT_PROVIDER}）"
+
+echo "10. 提现申请与审核"
+if ! "${PYTHON_BIN}" -c "import sys; raise SystemExit(0 if float(sys.argv[1]) >= 2 else 1)" "${BALANCE_AFTER_WECHAT}"; then
+  echo "   余额不足 2 元（真实支付通道需人工扫码），跳过提现流程"
+else
+  WITHDRAW_RESP="$(curl -sf -X POST "${BASE_URL}/api/wallet/withdrawals" \
+    -H "Authorization: Bearer ${DEMO_TOKEN}" \
+    -H 'Content-Type: application/json' \
+    -d '{"amount":1,"channel":"ALIPAY","account":"smoke-test@example.com"}')"
+  WITHDRAW_NO="$(echo "${WITHDRAW_RESP}" | json "d['data']['withdrawalNo']")"
+  WITHDRAW_MOCK="$(echo "${WITHDRAW_RESP}" | json "d['data']['mock']")"
+  WITHDRAW_STATUS="$(echo "${WITHDRAW_RESP}" | json "d['data']['status']")"
+  FROZEN_AFTER_APPLY="$(curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" "${BASE_URL}/api/users/me" | json "str(d['data']['frozenBalance'])")"
+  echo "   提现单 ${WITHDRAW_NO} 状态 ${WITHDRAW_STATUS}，冻结余额 ${FROZEN_AFTER_APPLY}"
+
+  if [[ "${WITHDRAW_MOCK}" == "True" ]]; then
+    curl -sf -X POST "${BASE_URL}/api/admin/withdrawals/${WITHDRAW_NO}/approve" \
+      -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+      -H 'Content-Type: application/json' \
+      -d '{"remark":"smoke test approve"}' >/dev/null
+    WITHDRAW_STATUS="$(curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" \
+      "${BASE_URL}/api/wallet/withdrawals/${WITHDRAW_NO}" | json "d['data']['status']")"
+    for _ in $(seq 1 20); do
+      [[ "${WITHDRAW_STATUS}" == "SUCCESS" ]] && break
+      sleep 2
+      WITHDRAW_STATUS="$(curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" \
+        "${BASE_URL}/api/wallet/withdrawals/${WITHDRAW_NO}" | json "d['data']['status']")"
+    done
+    echo "   审核通过后状态 ${WITHDRAW_STATUS}"
+    [[ "${WITHDRAW_STATUS}" == "SUCCESS" ]] || { echo "提现打款未在预期时间内完成" >&2; exit 1; }
+    curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" "${BASE_URL}/api/users/me" \
+      | json "'   打款后可用余额 %s / 冻结余额 %s' % (d['data']['balance'], d['data']['frozenBalance'])"
+
+    WITHDRAW2_RESP="$(curl -sf -X POST "${BASE_URL}/api/wallet/withdrawals" \
+      -H "Authorization: Bearer ${DEMO_TOKEN}" \
+      -H 'Content-Type: application/json' \
+      -d '{"amount":1,"channel":"ALIPAY","account":"smoke-test@example.com"}')"
+    WITHDRAW2_NO="$(echo "${WITHDRAW2_RESP}" | json "d['data']['withdrawalNo']")"
+    curl -sf -X POST "${BASE_URL}/api/admin/withdrawals/${WITHDRAW2_NO}/reject" \
+      -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+      -H 'Content-Type: application/json' \
+      -d '{"remark":"smoke test reject"}' >/dev/null
+    WITHDRAW2_STATUS="$(curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" \
+      "${BASE_URL}/api/wallet/withdrawals/${WITHDRAW2_NO}" | json "d['data']['status']")"
+    echo "   驳回后状态 ${WITHDRAW2_STATUS}"
+    [[ "${WITHDRAW2_STATUS}" == "REJECTED" ]] || { echo "提现驳回状态异常" >&2; exit 1; }
+    curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" "${BASE_URL}/api/users/me" \
+      | json "'   驳回后可用余额 %s / 冻结余额 %s' % (d['data']['balance'], d['data']['frozenBalance'])"
+  else
+    echo "   真实提现已启用，跳过自动审核/打款，避免触发真实转账"
+  fi
+fi
+
+echo "11. 用户资产汇总"
 curl -sf -H "Authorization: Bearer ${DEMO_TOKEN}" "${BASE_URL}/api/orders/summary" \
   | json "'   持有资产 %s 元 / 预计收益 %s 元' % (d['data']['totalInvested'], d['data']['expectedInterest'])"
 

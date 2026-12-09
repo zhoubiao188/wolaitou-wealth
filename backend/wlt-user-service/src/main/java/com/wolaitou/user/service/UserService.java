@@ -11,8 +11,11 @@ import com.wolaitou.user.domain.WalletTransaction;
 import com.wolaitou.user.dto.UserAccount;
 import com.wolaitou.user.dto.UserProfile;
 import com.wolaitou.user.dto.UserStats;
+import com.wolaitou.user.dto.WalletAccountView;
+import com.wolaitou.user.dto.WalletBalanceResult;
 import com.wolaitou.user.dto.WalletCreditRequest;
 import com.wolaitou.user.dto.WalletCreditResult;
+import com.wolaitou.user.dto.WalletHoldRequest;
 import com.wolaitou.user.dto.WechatUserRequest;
 import com.wolaitou.user.repository.RoleRepository;
 import com.wolaitou.user.repository.UserRepository;
@@ -147,6 +150,94 @@ public class UserService {
         return new WalletCreditResult(balance, true);
     }
 
+    public WalletAccountView getWalletAccount(Long userId) {
+        User user = requireUser(userId);
+        return new WalletAccountView(
+                user.getId(),
+                user.getUsername(),
+                nvl(user.getBalance()),
+                nvl(user.getFrozenBalance()),
+                user.getWechatOpenid()
+        );
+    }
+
+    /**
+     * 提现申请：可用余额转入冻结余额。
+     */
+    @Transactional
+    public WalletBalanceResult freezeWallet(Long userId, WalletHoldRequest request) {
+        return applyWalletHold(userId, request, "WITHDRAW_FREEZE", HoldAction.FREEZE);
+    }
+
+    /**
+     * 提现驳回/失败：冻结余额退回可用余额。
+     */
+    @Transactional
+    public WalletBalanceResult releaseWallet(Long userId, WalletHoldRequest request) {
+        return applyWalletHold(userId, request, "WITHDRAW_RELEASE", HoldAction.RELEASE);
+    }
+
+    /**
+     * 提现成功：扣除冻结余额，总资产减少。
+     */
+    @Transactional
+    public WalletBalanceResult settleWallet(Long userId, WalletHoldRequest request) {
+        return applyWalletHold(userId, request, "WITHDRAW_SETTLE", HoldAction.SETTLE);
+    }
+
+    private WalletBalanceResult applyWalletHold(Long userId, WalletHoldRequest request, String type, HoldAction action) {
+        String referenceNo = request.referenceNo().trim();
+        if (walletTransactionRepository.existsByReferenceNo(referenceNo)) {
+            User current = requireUser(userId);
+            return new WalletBalanceResult(nvl(current.getBalance()), nvl(current.getFrozenBalance()), false);
+        }
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> BusinessException.notFound("用户不存在"));
+        BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw BusinessException.badRequest("金额必须大于 0");
+        }
+        BigDecimal balance = nvl(user.getBalance());
+        BigDecimal frozen = nvl(user.getFrozenBalance());
+
+        switch (action) {
+            case FREEZE -> {
+                if (balance.compareTo(amount) < 0) {
+                    throw BusinessException.badRequest("可用余额不足");
+                }
+                balance = balance.subtract(amount);
+                frozen = frozen.add(amount);
+            }
+            case RELEASE -> {
+                if (frozen.compareTo(amount) < 0) {
+                    throw BusinessException.badRequest("冻结余额不足");
+                }
+                frozen = frozen.subtract(amount);
+                balance = balance.add(amount);
+            }
+            case SETTLE -> {
+                if (frozen.compareTo(amount) < 0) {
+                    throw BusinessException.badRequest("冻结余额不足");
+                }
+                frozen = frozen.subtract(amount);
+            }
+        }
+
+        user.setBalance(balance);
+        user.setFrozenBalance(frozen);
+        userRepository.save(user);
+
+        WalletTransaction transaction = new WalletTransaction();
+        transaction.setUserId(userId);
+        transaction.setType(type);
+        transaction.setAmount(amount);
+        transaction.setReferenceNo(referenceNo);
+        transaction.setRemark(request.remark());
+        walletTransactionRepository.save(transaction);
+        return new WalletBalanceResult(balance, frozen, true);
+    }
+
     public UserAccount findAccountByUsername(String username) {
         return userRepository.findByUsername(username).map(this::toAccount).orElse(null);
     }
@@ -265,6 +356,8 @@ public class UserService {
                 user.getPhone(),
                 user.getAvatar(),
                 nvl(user.getBalance()),
+                nvl(user.getFrozenBalance()),
+                user.getWechatOpenid() != null,
                 user.getStatus(),
                 roleCodes(user),
                 user.getCreatedAt(),
@@ -320,5 +413,9 @@ public class UserService {
 
     private int clampSize(int size) {
         return Math.min(Math.max(size, 1), 100);
+    }
+
+    private enum HoldAction {
+        FREEZE, RELEASE, SETTLE
     }
 }

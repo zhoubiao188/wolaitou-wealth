@@ -5,8 +5,11 @@ import com.wolaitou.user.dto.CreateUserRequest;
 import com.wolaitou.user.dto.UpdatePasswordRequest;
 import com.wolaitou.user.dto.UserAccount;
 import com.wolaitou.user.dto.UserStats;
+import com.wolaitou.user.dto.WalletAccountView;
+import com.wolaitou.user.dto.WalletBalanceResult;
 import com.wolaitou.user.dto.WalletCreditRequest;
 import com.wolaitou.user.dto.WalletCreditResult;
+import com.wolaitou.user.dto.WalletHoldRequest;
 import com.wolaitou.user.dto.WechatUserRequest;
 import com.wolaitou.user.service.UserService;
 import jakarta.validation.Valid;
@@ -67,6 +70,29 @@ public class InternalUserController {
     public ApiResponse<WalletCreditResult> creditWallet(@PathVariable Long id,
                                                         @Valid @RequestBody WalletCreditRequest request) {
         return ApiResponse.ok(userService.creditWallet(id, request));
+    }
+
+    @GetMapping("/{id}/wallet-account")
+    public ApiResponse<WalletAccountView> walletAccount(@PathVariable Long id) {
+        return ApiResponse.ok(userService.getWalletAccount(id));
+    }
+
+    @PostMapping("/{id}/wallet/freeze")
+    public ApiResponse<WalletBalanceResult> freezeWallet(@PathVariable Long id,
+                                                         @Valid @RequestBody WalletHoldRequest request) {
+        return ApiResponse.ok(userService.freezeWallet(id, request));
+    }
+
+    @PostMapping("/{id}/wallet/release")
+    public ApiResponse<WalletBalanceResult> releaseWallet(@PathVariable Long id,
+                                                          @Valid @RequestBody WalletHoldRequest request) {
+        return ApiResponse.ok(userService.releaseWallet(id, request));
+    }
+
+    @PostMapping("/{id}/wallet/settle")
+    public ApiResponse<WalletBalanceResult> settleWallet(@PathVariable Long id,
+                                                         @Valid @RequestBody WalletHoldRequest request) {
+        return ApiResponse.ok(userService.settleWallet(id, request));
     }
 
     @GetMapping("/stats")

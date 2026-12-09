@@ -50,7 +50,10 @@ public class GatewaySecurityConfig {
                         .pathMatchers("/actuator/health", "/actuator/info").permitAll()
                         .pathMatchers("/api/auth/**").permitAll()
                         .pathMatchers(HttpMethod.GET, "/api/products/**", "/api/contents/**").permitAll()
-                        .pathMatchers(HttpMethod.POST, "/api/payments/alipay/notify").permitAll()
+                        .pathMatchers(HttpMethod.POST,
+                                "/api/payments/alipay/notify",
+                                "/api/payments/wechat/notify",
+                                "/api/payments/wechat/transfer-notify").permitAll()
                         .pathMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
                         .anyExchange().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt

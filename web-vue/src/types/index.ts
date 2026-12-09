@@ -91,6 +91,8 @@ export interface UserProfile {
   phone?: string | null
   avatar?: string | null
   balance: number
+  frozenBalance: number
+  wechatBound: boolean
   status: number
   roles: string[]
   createdAt?: string
@@ -158,12 +160,47 @@ export interface ProductQuery {
 }
 
 
+export type RechargeChannel = 'ALIPAY' | 'WECHAT'
+
 export interface RechargeView {
   rechargeNo: string
   amount: number
+  channel: RechargeChannel
   status: 'PENDING' | 'SUCCESS' | 'CANCELLED'
   paymentNo?: string | null
   createdAt: string
+}
+
+export type WithdrawalStatus =
+  | 'PENDING_REVIEW'
+  | 'APPROVED'
+  | 'PROCESSING'
+  | 'WAIT_USER_CONFIRM'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'REJECTED'
+  | 'CANCELLED'
+
+export type WithdrawalChannel = 'ALIPAY' | 'WECHAT'
+
+export interface WithdrawalView {
+  withdrawalNo: string
+  amount: number
+  channel: WithdrawalChannel
+  accountMasked?: string | null
+  status: WithdrawalStatus
+  reviewRemark?: string | null
+  failReason?: string | null
+  mock: boolean
+  createdAt: string
+  reviewedAt?: string | null
+}
+
+export interface WithdrawalRequest {
+  amount: number
+  channel: WithdrawalChannel
+  account?: string
+  realName?: string
 }
 
 export interface AuthProviders {
