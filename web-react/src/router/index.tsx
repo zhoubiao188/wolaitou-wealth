@@ -1,21 +1,15 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
 import { createBrowserRouter, Navigate, Outlet, useLocation } from 'react-router-dom'
-import AdminLayout from '@/components/AdminLayout'
 import PageFallback from '@/components/PageFallback'
 import { useAdminAuth } from '@/stores/auth'
 
-const LoginPage = lazy(() => import('@/pages/LoginPage'))
-const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
-const UsersPage = lazy(() => import('@/pages/UsersPage'))
-const ProductsPage = lazy(() => import('@/pages/ProductsPage'))
-const OrdersPage = lazy(() => import('@/pages/OrdersPage'))
-const WithdrawalsPage = lazy(() => import('@/pages/WithdrawalsPage'))
-const ContentPage = lazy(() => import('@/pages/ContentPage'))
-const SystemPage = lazy(() => import('@/pages/SystemPage'))
-const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
-
-function SuspensePage({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<PageFallback />}>{children}</Suspense>
+function lazyPage(load: () => Promise<{ default: ComponentType }>) {
+  const Page = lazy(load)
+  return (
+    <Suspense fallback={<PageFallback />}>
+      <Page />
+    </Suspense>
+  )
 }
 
 function RequireAdmin() {
@@ -34,86 +28,23 @@ function RequireAdmin() {
 }
 
 const router = createBrowserRouter([
-  {
-    path: '/login',
-    element: (
-      <SuspensePage>
-        <LoginPage />
-      </SuspensePage>
-    )
-  },
+  { path: '/login', element: lazyPage(() => import('@/pages/LoginPage')) },
   {
     path: '/',
     element: <RequireAdmin />,
     children: [
       {
-        element: <AdminLayout />,
+        element: lazyPage(() => import('@/components/AdminLayout')),
         children: [
           { index: true, element: <Navigate to="/dashboard" replace /> },
-          {
-            path: 'dashboard',
-            element: (
-              <SuspensePage>
-                <DashboardPage />
-              </SuspensePage>
-            )
-          },
-          {
-            path: 'users',
-            element: (
-              <SuspensePage>
-                <UsersPage />
-              </SuspensePage>
-            )
-          },
-          {
-            path: 'products',
-            element: (
-              <SuspensePage>
-                <ProductsPage />
-              </SuspensePage>
-            )
-          },
-          {
-            path: 'orders',
-            element: (
-              <SuspensePage>
-                <OrdersPage />
-              </SuspensePage>
-            )
-          },
-          {
-            path: 'withdrawals',
-            element: (
-              <SuspensePage>
-                <WithdrawalsPage />
-              </SuspensePage>
-            )
-          },
-          {
-            path: 'content',
-            element: (
-              <SuspensePage>
-                <ContentPage />
-              </SuspensePage>
-            )
-          },
-          {
-            path: 'system',
-            element: (
-              <SuspensePage>
-                <SystemPage />
-              </SuspensePage>
-            )
-          },
-          {
-            path: '*',
-            element: (
-              <SuspensePage>
-                <NotFoundPage />
-              </SuspensePage>
-            )
-          }
+          { path: 'dashboard', element: lazyPage(() => import('@/pages/DashboardPage')) },
+          { path: 'users', element: lazyPage(() => import('@/pages/UsersPage')) },
+          { path: 'products', element: lazyPage(() => import('@/pages/ProductsPage')) },
+          { path: 'orders', element: lazyPage(() => import('@/pages/OrdersPage')) },
+          { path: 'withdrawals', element: lazyPage(() => import('@/pages/WithdrawalsPage')) },
+          { path: 'content', element: lazyPage(() => import('@/pages/ContentPage')) },
+          { path: 'system', element: lazyPage(() => import('@/pages/SystemPage')) },
+          { path: '*', element: lazyPage(() => import('@/pages/NotFoundPage')) }
         ]
       }
     ]

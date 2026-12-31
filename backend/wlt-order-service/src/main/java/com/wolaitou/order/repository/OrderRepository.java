@@ -2,14 +2,15 @@ package com.wolaitou.order.repository;
 
 import com.wolaitou.order.domain.Order;
 import com.wolaitou.order.domain.OrderStatus;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -21,23 +22,7 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
 
     boolean existsByOrderNo(String orderNo);
 
-    long countByStatus(OrderStatus status);
-
-    long countByStatusIn(Collection<OrderStatus> statuses);
-
-    long countByUserId(Long userId);
-
-    long countByUserIdAndStatus(Long userId, OrderStatus status);
-
-    long countByUserIdAndStatusIn(Long userId, Collection<OrderStatus> statuses);
-
-    long countByCreatedAtBetween(LocalDateTime start, LocalDateTime end);
-
-    List<Order> findByUserIdAndStatusIn(Long userId, Collection<OrderStatus> statuses);
-
-    List<Order> findByCreatedAtGreaterThanEqualOrderByCreatedAtAsc(LocalDateTime time);
-
-    List<Order> findTop20ByOrderByCreatedAtDesc();
+    List<Order> findByOrderByCreatedAtDescIdDesc(Pageable pageable);
 
     List<Order> findByStatusAndInterestStartAtLessThanEqual(OrderStatus status, LocalDateTime time);
 
@@ -45,17 +30,41 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
 
     List<Order> findByStatusAndCreatedAtBefore(OrderStatus status, LocalDateTime time);
 
-    @Query("select coalesce(sum(o.amount), 0) from Order o where o.status in :statuses")
-    BigDecimal sumAmountByStatusIn(@Param("statuses") Collection<OrderStatus> statuses);
+    interface StatusTotals {
+        OrderStatus getStatus();
+        long getOrders();
+        BigDecimal getAmount();
+    }
 
-    @Query("select coalesce(sum(o.amount), 0) from Order o where o.userId = :userId and o.status in :statuses")
-    BigDecimal sumAmountByUserAndStatusIn(@Param("userId") Long userId,
-                                          @Param("statuses") Collection<OrderStatus> statuses);
+    interface UserStatusTotals extends StatusTotals {
+        BigDecimal getInterest();
+    }
 
-    @Query("select coalesce(sum(o.expectedInterest), 0) from Order o where o.userId = :userId and o.status in :statuses")
-    BigDecimal sumInterestByUserAndStatusIn(@Param("userId") Long userId,
-                                            @Param("statuses") Collection<OrderStatus> statuses);
+    interface DailyTotals {
+        LocalDate getOrderDate();
+        long getOrders();
+        BigDecimal getAmount();
+    }
 
-    @Query("select coalesce(sum(o.amount), 0) from Order o where o.createdAt between :start and :end")
-    BigDecimal sumAmountCreatedBetween(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
+    @Query("""
+            select o.status as status, count(o) as orders, sum(o.amount) as amount
+            from Order o group by o.status
+            """)
+    List<StatusTotals> totalsByStatus();
+
+    @Query("""
+            select o.status as status, count(o) as orders, sum(o.amount) as amount,
+                   sum(o.expectedInterest) as interest
+            from Order o where o.userId = :userId group by o.status
+            """)
+    List<UserStatusTotals> totalsByStatusForUser(@Param("userId") Long userId);
+
+    // 按数据库自然日划分区间，避免 JVM 默认时区改变午夜边界。
+    @Query("""
+            select cast(o.createdAt as LocalDate) as orderDate, count(o) as orders, sum(o.amount) as amount
+            from Order o
+            where o.createdAt >= cast(:start as LocalDateTime) and o.createdAt < cast(:end as LocalDateTime)
+            group by cast(o.createdAt as LocalDate)
+            """)
+    List<DailyTotals> dailyTotals(@Param("start") LocalDate start, @Param("end") LocalDate end);
 }

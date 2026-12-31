@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { lazy, Suspense, useMemo } from 'react'
 import { Alert, Button, Skeleton, Table, Tag, Tooltip } from 'antd'
 import type { TableProps } from 'antd'
 import {
@@ -14,13 +14,24 @@ import dayjs from 'dayjs'
 import type { EChartsCoreOption } from 'echarts/core'
 import PageHeader from '@/components/PageHeader'
 import StatCard from '@/components/StatCard'
-import EChart from '@/components/EChart'
 import { OrderStatusTag } from '@/components/StatusTag'
 import { dashboardApi } from '@/api/dashboard'
 import { ORDER_STATUS_LABEL } from '@/utils/format'
 import type { DashboardOverview, OrderStatus } from '@/types'
 
 type RecentOrder = DashboardOverview['recentOrders'][number]
+
+const EChart = lazy(() => import('@/components/EChart'))
+
+function DashboardChart({ option }: { option: EChartsCoreOption }) {
+  return (
+    <div className="panel-card__body">
+      <Suspense fallback={<Skeleton.Node active style={{ width: '100%', height: 296 }} />}>
+        <EChart option={option} height={296} />
+      </Suspense>
+    </div>
+  )
+}
 
 const STATUS_COLORS: Record<OrderStatus, string> = {
   PENDING_PAYMENT: '#bd8638',
@@ -31,7 +42,7 @@ const STATUS_COLORS: Record<OrderStatus, string> = {
 }
 
 export default function DashboardPage() {
-  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+  const { data, dataUpdatedAt, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['dashboard'],
     queryFn: dashboardApi.overview
   })
@@ -99,7 +110,7 @@ export default function DashboardPage() {
           }
         },
         {
-          name: '投资额',
+          name: '下单金额',
           type: 'bar',
           yAxisIndex: 1,
           barWidth: 12,
@@ -219,7 +230,7 @@ export default function DashboardPage() {
     <>
       <PageHeader
         title="数据概览"
-        description={`平台运营全景 · 数据更新于 ${dayjs().format('HH:mm:ss')}`}
+        description={`平台运营全景 · 数据更新于 ${dayjs(dataUpdatedAt).format('HH:mm:ss')}`}
         extra={
           <>
             <Tag color="green">实时聚合</Tag>
@@ -269,7 +280,7 @@ export default function DashboardPage() {
           value={`¥${Number(data.totalInvestment || 0).toLocaleString('zh-CN')}`}
           hint={
             <>
-              <ArrowUpOutlined style={{ color: '#1f7a5c', fontSize: 9 }} /> 今日成交 ¥
+              <ArrowUpOutlined style={{ color: '#1f7a5c', fontSize: 9 }} /> 今日下单 ¥
               {Number(data.todayInvestment || 0).toLocaleString('zh-CN')}
             </>
           }
@@ -283,12 +294,10 @@ export default function DashboardPage() {
           <div className="panel-card__head">
             <div>
               <h2>近 7 日订单趋势</h2>
-              <p>订单数量与投资金额（万元）的每日变化</p>
+              <p>按创建日期统计全部订单数和下单金额（万元）</p>
             </div>
           </div>
-          <div className="panel-card__body">
-            <EChart option={trendOption} height={296} />
-          </div>
+          <DashboardChart option={trendOption} />
         </div>
 
         <div className="panel-card">
@@ -298,9 +307,7 @@ export default function DashboardPage() {
               <p>当前全部订单的状态构成</p>
             </div>
           </div>
-          <div className="panel-card__body">
-            <EChart option={statusOption} height={296} />
-          </div>
+          <DashboardChart option={statusOption} />
         </div>
       </div>
 
