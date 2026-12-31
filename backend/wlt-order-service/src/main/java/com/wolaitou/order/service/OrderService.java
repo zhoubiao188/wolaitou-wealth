@@ -9,8 +9,6 @@ import com.wolaitou.order.domain.OrderStatus;
 import com.wolaitou.order.domain.Payment;
 import com.wolaitou.order.domain.PaymentStatus;
 import com.wolaitou.order.dto.CreateOrderRequest;
-import com.wolaitou.order.dto.OrderStats;
-import com.wolaitou.order.dto.OrderSummary;
 import com.wolaitou.order.dto.OrderView;
 import com.wolaitou.order.dto.ProductSummary;
 import com.wolaitou.order.repository.OrderRepository;
@@ -27,23 +25,17 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 @Service
 @Transactional(readOnly = true)
 public class OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
-    private static final Set<OrderStatus> PAID_STATUSES =
-            EnumSet.of(OrderStatus.PAID, OrderStatus.EARNING, OrderStatus.COMPLETED);
-    private static final Set<OrderStatus> ACTIVE_STATUSES =
-            EnumSet.of(OrderStatus.PAID, OrderStatus.EARNING);
 
     private final OrderRepository orderRepository;
     private final PaymentRepository paymentRepository;
@@ -130,17 +122,6 @@ public class OrderService {
         return orderMapper.toView(orderRepository.save(order));
     }
 
-    public OrderSummary summary(Long userId) {
-        return new OrderSummary(
-                nvl(orderRepository.sumAmountByUserAndStatusIn(userId, PAID_STATUSES)),
-                nvl(orderRepository.sumInterestByUserAndStatusIn(userId, PAID_STATUSES)),
-                orderRepository.countByUserId(userId),
-                orderRepository.countByUserIdAndStatus(userId, OrderStatus.PENDING_PAYMENT),
-                orderRepository.countByUserIdAndStatusIn(userId, ACTIVE_STATUSES),
-                orderRepository.countByUserIdAndStatus(userId, OrderStatus.COMPLETED)
-        );
-    }
-
     public PageResponse<OrderView> adminSearch(String keyword, String status, int page, int size) {
         Specification<Order> specification = (root, query, cb) -> cb.conjunction();
         if (StringUtils.hasText(keyword)) {
@@ -172,48 +153,6 @@ public class OrderService {
                 .orElseThrow(() -> BusinessException.notFound("订单不存在"));
         paymentRepository.deleteByOrderNo(order.getOrderNo());
         orderRepository.delete(order);
-    }
-
-    public OrderStats stats() {
-        LocalDate today = LocalDate.now();
-        LocalDateTime startOfToday = today.atStartOfDay();
-        LocalDateTime endOfToday = startOfToday.plusDays(1);
-
-        long totalOrders = orderRepository.count();
-        long paidOrders = orderRepository.countByStatusIn(PAID_STATUSES);
-        BigDecimal totalInvestment = nvl(orderRepository.sumAmountByStatusIn(PAID_STATUSES));
-        long todayOrders = orderRepository.countByCreatedAtBetween(startOfToday, endOfToday);
-        BigDecimal todayInvestment = nvl(orderRepository.sumAmountCreatedBetween(startOfToday, endOfToday));
-
-        List<OrderStats.StatusCount> statusCounts = Arrays.stream(OrderStatus.values())
-                .map(status -> new OrderStats.StatusCount(status.name(), orderRepository.countByStatus(status)))
-                .toList();
-
-        Map<LocalDate, List<Order>> grouped = orderRepository
-                .findByCreatedAtGreaterThanEqualOrderByCreatedAtAsc(today.minusDays(6).atStartOfDay())
-                .stream()
-                .filter(order -> order.getCreatedAt() != null)
-                .collect(Collectors.groupingBy(order -> order.getCreatedAt().toLocalDate()));
-
-        List<OrderStats.DailyTrend> trend = IntStream.rangeClosed(0, 6)
-                .mapToObj(offset -> {
-                    LocalDate date = today.minusDays(6L - offset);
-                    List<Order> orders = grouped.getOrDefault(date, List.of());
-                    BigDecimal investment = orders.stream()
-                            .map(Order::getAmount)
-                            .reduce(BigDecimal.ZERO, BigDecimal::add);
-                    return new OrderStats.DailyTrend(date.toString(), orders.size(), investment);
-                })
-                .toList();
-
-        return new OrderStats(totalOrders, paidOrders, totalInvestment, todayOrders, todayInvestment,
-                statusCounts, trend);
-    }
-
-    public List<OrderView> recent(int limit) {
-        int size = Math.min(Math.max(limit, 1), 20);
-        List<Order> orders = orderRepository.findTop20ByOrderByCreatedAtDesc();
-        return orders.stream().limit(size).map(orderMapper::toView).toList();
     }
 
     @Scheduled(fixedDelayString = "${wlt.order.status-scan-ms:60000}", initialDelayString = "15000")
@@ -301,10 +240,6 @@ public class OrderService {
         } catch (Exception ex) {
             throw BusinessException.badRequest("订单状态不正确");
         }
-    }
-
-    private BigDecimal nvl(BigDecimal value) {
-        return value == null ? BigDecimal.ZERO : value;
     }
 
     private int clampPage(int page) {
