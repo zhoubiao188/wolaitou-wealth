@@ -52,9 +52,7 @@ export const useAuthStore = defineStore('auth', () => {
     return response
   }
 
-  async function refreshProfile() {
-    if (!token.value) return null
-    const profile: UserProfile = await userApi.me()
+  function setProfile(profile: UserProfile) {
     user.value = {
       id: profile.id,
       username: profile.username,
@@ -64,6 +62,12 @@ export const useAuthStore = defineStore('auth', () => {
       roles: profile.roles
     }
     persist()
+  }
+
+  async function refreshProfile() {
+    if (!token.value) return null
+    const profile = await userApi.me()
+    setProfile(profile)
     return profile
   }
 
@@ -82,6 +86,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     refreshProfile,
+    setProfile,
     logout,
     setSession
   }

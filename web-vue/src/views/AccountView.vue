@@ -1,8 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  ElDialog,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElInputNumber,
+  ElMessage,
+  ElMessageBox,
+  ElPagination,
+  ElRadioButton,
+  ElRadioGroup
+} from 'element-plus'
 import dayjs from 'dayjs'
+import { usePagedList } from '@/composables/usePagedList'
 import PayDialog from '@/components/PayDialog.vue'
 import BankMark from '@/components/BankMark.vue'
 import { orderApi } from '@/api/orders'
@@ -15,7 +27,6 @@ import type {
   OrderView,
   PaymentView,
   RechargeChannel,
-  RechargeView,
   UserProfile,
   WithdrawalChannel,
   WithdrawalStatus,
@@ -24,30 +35,10 @@ import type {
 
 const auth = useAuthStore()
 const route = useRoute()
+const router = useRouter()
 
-const orderStatuses: OrderStatus[] = ['PENDING_PAYMENT', 'PAID', 'EARNING', 'COMPLETED', 'CANCELLED']
-const initialStatus = typeof route.query.status === 'string' ? route.query.status : ''
-const activeTab = ref<'orders' | 'recharge' | 'withdraw' | 'profile' | 'security'>(
-  route.query.tab === 'profile'
-    ? 'profile'
-    : route.query.tab === 'security'
-      ? 'security'
-      : route.query.tab === 'recharge'
-        ? 'recharge'
-        : route.query.tab === 'withdraw'
-          ? 'withdraw'
-          : 'orders'
-)
 const profile = ref<UserProfile | null>(null)
 const summary = ref<OrderSummary | null>(null)
-const orders = ref<OrderView[]>([])
-const ordersTotal = ref(0)
-const ordersPage = ref(1)
-const ordersSize = 6
-const statusFilter = ref<OrderStatus | ''>(
-  orderStatuses.includes(initialStatus as OrderStatus) ? (initialStatus as OrderStatus) : ''
-)
-const ordersLoading = ref(true)
 const profileLoading = ref(true)
 const savingProfile = ref(false)
 const savingPassword = ref(false)
@@ -59,11 +50,6 @@ const payOpen = ref(false)
 const payment = ref<PaymentView | null>(null)
 const payingOrder = ref<OrderView | null>(null)
 
-const recharges = ref<RechargeView[]>([])
-const rechargeTotal = ref(0)
-const rechargePage = ref(1)
-const rechargeSize = 6
-const rechargeLoading = ref(false)
 const rechargeStatusMeta: Record<string, { label: string; className: string }> = {
   PENDING: { label: '待支付', className: 'status--pending' },
   SUCCESS: { label: '已到账', className: 'status--earning' },
@@ -78,11 +64,6 @@ const lastRechargeAmount = ref(1000)
 const lastRechargeChannel = ref<RechargeChannel>('ALIPAY')
 const quickAmounts = [100, 500, 1000, 5000]
 
-const withdrawals = ref<WithdrawalView[]>([])
-const withdrawalTotal = ref(0)
-const withdrawalPage = ref(1)
-const withdrawalSize = 6
-const withdrawalLoading = ref(false)
 const withdrawalStatusMeta: Record<WithdrawalStatus, { label: string; className: string }> = {
   PENDING_REVIEW: { label: '审核中', className: 'status--pending' },
   APPROVED: { label: '待打款', className: 'status--paid' },
@@ -101,21 +82,43 @@ const withdrawAccount = ref('')
 const withdrawRealName = ref('')
 const withdrawSubmitting = ref(false)
 
-const statusOptions: Array<{ label: string; value: OrderStatus | '' }> = [
-  { label: '全部订单', value: '' },
-  { label: '待支付', value: 'PENDING_PAYMENT' },
-  { label: '已支付', value: 'PAID' },
-  { label: '收益中', value: 'EARNING' },
-  { label: '已完成', value: 'COMPLETED' },
-  { label: '已取消', value: 'CANCELLED' }
-]
-
 const statusMeta: Record<OrderStatus, { label: string; className: string }> = {
   PENDING_PAYMENT: { label: '待支付', className: 'status--pending' },
   PAID: { label: '已支付', className: 'status--paid' },
   EARNING: { label: '收益中', className: 'status--earning' },
   COMPLETED: { label: '已完成', className: 'status--completed' },
   CANCELLED: { label: '已取消', className: 'status--cancelled' }
+}
+
+const orderStatuses = Object.keys(statusMeta) as OrderStatus[]
+const statusOptions = [
+  { label: '全部订单', value: '' as const },
+  ...orderStatuses.map((value) => ({ value, label: statusMeta[value].label }))
+]
+
+const tabs = ['orders', 'recharge', 'withdraw', 'profile', 'security'] as const
+type AccountTab = (typeof tabs)[number]
+const activeTab = computed(() => tabs.find((tab) => tab === route.query.tab) ?? 'orders')
+const statusFilter = ref<OrderStatus | ''>('')
+const orders = usePagedList(
+  (page, size) => orderApi.list({ status: statusFilter.value, page, size }),
+  '订单加载失败',
+  6
+)
+const recharges = usePagedList(walletApi.listRecharges, '充值记录加载失败', 6)
+const withdrawals = usePagedList(walletApi.listWithdrawals, '提现记录加载失败', 6)
+const activeList = computed(() => {
+  if (activeTab.value === 'orders') return orders
+  if (activeTab.value === 'recharge') return recharges
+  if (activeTab.value === 'withdraw') return withdrawals
+  return null
+})
+
+function selectTab(tab: AccountTab, status = statusFilter.value) {
+  router.push({
+    name: 'account',
+    query: { ...route.query, tab, status: tab === 'orders' && status ? status : undefined }
+  })
 }
 
 const greeting = computed(() => {
@@ -132,18 +135,10 @@ const memberSince = computed(() =>
   profile.value?.createdAt ? dayjs(profile.value.createdAt).format('YYYY年MM月') : '—'
 )
 
-const investedText = computed(() =>
-  Number(summary.value?.totalInvested || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
-)
-const balanceText = computed(() =>
-  Number(profile.value?.balance || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
-)
-const frozenText = computed(() =>
-  Number(profile.value?.frozenBalance || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
-)
-const interestText = computed(() =>
-  Number(summary.value?.expectedInterest || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
-)
+const investedText = computed(() => money(summary.value?.totalInvested))
+const balanceText = computed(() => money(profile.value?.balance))
+const frozenText = computed(() => money(profile.value?.frozenBalance))
+const interestText = computed(() => money(summary.value?.expectedInterest))
 
 function money(value: number | string | null | undefined) {
   return Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -180,79 +175,8 @@ async function loadSummary() {
   }
 }
 
-async function loadRecharges() {
-  rechargeLoading.value = true
-  try {
-    const result = await walletApi.listRecharges(rechargePage.value, rechargeSize)
-    recharges.value = result.items
-    rechargeTotal.value = result.total
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '充值记录加载失败')
-    recharges.value = []
-    rechargeTotal.value = 0
-  } finally {
-    rechargeLoading.value = false
-  }
-}
-
-async function loadWithdrawals() {
-  withdrawalLoading.value = true
-  try {
-    const result = await walletApi.listWithdrawals(withdrawalPage.value, withdrawalSize)
-    withdrawals.value = result.items
-    withdrawalTotal.value = result.total
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '提现记录加载失败')
-    withdrawals.value = []
-    withdrawalTotal.value = 0
-  } finally {
-    withdrawalLoading.value = false
-  }
-}
-
 function channelLabel(channel: RechargeChannel | WithdrawalChannel | string) {
   return channel === 'WECHAT' ? '微信' : '支付宝'
-}
-
-async function loadOrders() {
-  ordersLoading.value = true
-  try {
-    const result = await orderApi.list({
-      status: statusFilter.value,
-      page: ordersPage.value,
-      size: ordersSize
-    })
-    orders.value = result.items
-    ordersTotal.value = result.total
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '订单加载失败')
-    orders.value = []
-    ordersTotal.value = 0
-  } finally {
-    ordersLoading.value = false
-  }
-}
-
-function chooseStatus(status: OrderStatus | '') {
-  if (statusFilter.value === status) return
-  statusFilter.value = status
-  ordersPage.value = 1
-  loadOrders()
-}
-
-function changePage(next: number) {
-  ordersPage.value = next
-  loadOrders()
-}
-
-function changeRechargePage(next: number) {
-  rechargePage.value = next
-  loadRecharges()
-}
-
-function changeWithdrawalPage(next: number) {
-  withdrawalPage.value = next
-  loadWithdrawals()
 }
 
 async function saveProfile() {
@@ -269,15 +193,7 @@ async function saveProfile() {
       avatar: profileForm.value.avatar.trim()
     })
     profile.value = updated
-    auth.user = {
-      id: updated.id,
-      username: updated.username,
-      email: updated.email,
-      phone: updated.phone,
-      avatar: updated.avatar,
-      roles: updated.roles
-    }
-    localStorage.setItem('wlt_current_user', JSON.stringify(auth.user))
+    auth.setProfile(updated)
     ElMessage.success('个人信息已更新')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存失败')
@@ -333,7 +249,7 @@ async function cancelOrder(order: OrderView) {
     })
     await orderApi.cancel(order.orderNo)
     ElMessage.success('订单已取消')
-    loadOrders()
+    orders.load()
     loadSummary()
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
@@ -342,20 +258,20 @@ async function cancelOrder(order: OrderView) {
   }
 }
 
-async function handlePaid() {
-  rechargeOpen.value = false
-  withdrawOpen.value = false
-  await Promise.all([loadOrders(), loadSummary(), loadProfile(), loadRecharges()])
+function handlePaid(result: PaymentView) {
+  loadProfile()
+  if (result.bizType === 'RECHARGE') {
+    if (activeTab.value === 'recharge') recharges.load(1)
+  } else {
+    loadSummary()
+    if (activeTab.value === 'orders') orders.load()
+  }
 }
 
 function handlePayDone() {
   payOpen.value = false
-  rechargeOpen.value = false
-  withdrawOpen.value = false
-  loadOrders()
-  loadSummary()
-  loadProfile()
-  loadRecharges()
+  // 打开收银台时已成功的支付单不会再触发 paid 事件。
+  if (payment.value?.status === 'SUCCESS') handlePaid(payment.value)
 }
 
 function openRecharge() {
@@ -436,7 +352,8 @@ async function submitWithdrawal() {
     })
     withdrawOpen.value = false
     ElMessage.success('提现申请已提交，等待管理员审核')
-    await Promise.all([loadProfile(), loadWithdrawals()])
+    if (activeTab.value === 'withdraw') withdrawals.load(1)
+    await loadProfile()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '提交提现申请失败')
   } finally {
@@ -453,7 +370,7 @@ async function cancelWithdrawal(item: WithdrawalView) {
     )
     await walletApi.cancelWithdrawal(item.withdrawalNo)
     ElMessage.success('提现已取消，资金已退回')
-    await Promise.all([loadProfile(), loadWithdrawals()])
+    await Promise.all([loadProfile(), withdrawals.load()])
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(error instanceof Error ? error.message : '取消提现失败')
@@ -464,7 +381,7 @@ async function cancelWithdrawal(item: WithdrawalView) {
 async function syncWithdrawal(item: WithdrawalView) {
   try {
     await walletApi.syncWithdrawal(item.withdrawalNo)
-    await Promise.all([loadProfile(), loadWithdrawals()])
+    await Promise.all([loadProfile(), withdrawals.load()])
     ElMessage.success('提现状态已刷新')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '刷新提现状态失败')
@@ -489,37 +406,22 @@ async function retryPayment() {
   }
 }
 
-watch(activeTab, (tab) => {
-  if (tab === 'orders') loadOrders()
-  if (tab === 'recharge') loadRecharges()
-  if (tab === 'withdraw') loadWithdrawals()
-})
-
 watch(
-  () => route.query.status,
-  (value) => {
-    const next = typeof value === 'string' && orderStatuses.includes(value as OrderStatus)
-      ? (value as OrderStatus)
-      : ''
-    if (next !== statusFilter.value) {
-      activeTab.value = 'orders'
+  [activeList, () => route.query.status],
+  ([list, status]) => {
+    if (list === orders) {
+      const next = orderStatuses.find((item) => item === status) ?? ''
+      if (next !== statusFilter.value) orders.page = 1
       statusFilter.value = next
-      ordersPage.value = 1
-      loadOrders()
     }
-  }
+    list?.load()
+  },
+  { immediate: true }
 )
 
 onMounted(() => {
   loadProfile()
   loadSummary()
-  if (activeTab.value === 'recharge') {
-    loadRecharges()
-  } else if (activeTab.value === 'withdraw') {
-    loadWithdrawals()
-  } else {
-    loadOrders()
-  }
 })
 </script>
 
@@ -584,34 +486,34 @@ onMounted(() => {
           </div>
 
           <nav class="account-nav" aria-label="账户导航">
-            <button type="button" :class="{ 'is-active': activeTab === 'orders' }" @click="activeTab = 'orders'">
+            <button type="button" :class="{ 'is-active': activeTab === 'orders' }" @click="selectTab('orders')">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
                 <rect x="4" y="3" width="16" height="18" rx="3" />
                 <path d="M8 8h8M8 12h8M8 16h5" stroke-linecap="round" />
               </svg>
               我的订单
             </button>
-            <button type="button" :class="{ 'is-active': activeTab === 'recharge' }" @click="activeTab = 'recharge'">
+            <button type="button" :class="{ 'is-active': activeTab === 'recharge' }" @click="selectTab('recharge')">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
                 <rect x="3" y="6" width="18" height="13" rx="3" />
                 <path d="M3 10h18M16 14h2" stroke-linecap="round" />
               </svg>
               充值记录
             </button>
-            <button type="button" :class="{ 'is-active': activeTab === 'withdraw' }" @click="activeTab = 'withdraw'">
+            <button type="button" :class="{ 'is-active': activeTab === 'withdraw' }" @click="selectTab('withdraw')">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
                 <path d="M12 19V5M6 11l6-6 6 6" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
               提现记录
             </button>
-            <button type="button" :class="{ 'is-active': activeTab === 'profile' }" @click="activeTab = 'profile'">
+            <button type="button" :class="{ 'is-active': activeTab === 'profile' }" @click="selectTab('profile')">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
                 <circle cx="12" cy="8" r="4" />
                 <path d="M4 21a8 8 0 0 1 16 0" stroke-linecap="round" />
               </svg>
               个人资料
             </button>
-            <button type="button" :class="{ 'is-active': activeTab === 'security' }" @click="activeTab = 'security'">
+            <button type="button" :class="{ 'is-active': activeTab === 'security' }" @click="selectTab('security')">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
                 <rect x="4" y="10" width="16" height="11" rx="3" />
                 <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke-linecap="round" />
@@ -631,9 +533,9 @@ onMounted(() => {
             <div class="content-head">
               <div>
                 <h2>我的订单</h2>
-                <p>共 {{ ordersTotal }} 笔订单，支付成功后可在到期日查看清算结果。</p>
+                <p>共 {{ orders.total }} 笔订单，支付成功后可在到期日查看清算结果。</p>
               </div>
-              <button class="refresh-btn" type="button" :disabled="ordersLoading" @click="loadOrders">刷新</button>
+              <button class="refresh-btn" type="button" :disabled="orders.loading" @click="orders.load()">刷新</button>
             </div>
 
             <div class="status-chips">
@@ -643,18 +545,18 @@ onMounted(() => {
                 type="button"
                 class="chip"
                 :class="{ 'is-active': statusFilter === option.value }"
-                @click="chooseStatus(option.value)"
+                @click="selectTab('orders', option.value)"
               >
                 {{ option.label }}
               </button>
             </div>
 
-            <div v-if="ordersLoading" class="order-list">
+            <div v-if="orders.loading" class="order-list">
               <div v-for="index in 3" :key="index" class="order-skeleton skeleton" />
             </div>
 
-            <div v-else-if="orders.length" class="order-list">
-              <article v-for="order in orders" :key="order.id" class="order-card">
+            <div v-else-if="orders.items.length" class="order-list">
+              <article v-for="order in orders.items" :key="order.id" class="order-card">
                 <div class="order-card__head">
                   <div class="order-card__product">
                     <BankMark :bank="order.bank" size="sm" />
@@ -716,17 +618,6 @@ onMounted(() => {
               <p>从一款合适的产品开始，让积蓄慢慢生长。</p>
               <router-link to="/products" class="btn btn--primary btn--sm">去挑选产品</router-link>
             </div>
-
-            <div v-if="ordersTotal > ordersSize" class="pagination">
-              <el-pagination
-                background
-                layout="prev, pager, next"
-                :total="ordersTotal"
-                :page-size="ordersSize"
-                :current-page="ordersPage"
-                @current-change="changePage"
-              />
-            </div>
           </template>
 
           <template v-else-if="activeTab === 'recharge'">
@@ -735,15 +626,15 @@ onMounted(() => {
                 <h2>充值记录</h2>
                 <p>支持支付宝/微信扫码充值，支付成功后余额实时到账。</p>
               </div>
-              <button class="refresh-btn" type="button" :disabled="rechargeLoading" @click="loadRecharges">刷新</button>
+              <button class="refresh-btn" type="button" :disabled="recharges.loading" @click="recharges.load()">刷新</button>
             </div>
 
-            <div v-if="rechargeLoading" class="order-list">
+            <div v-if="recharges.loading" class="order-list">
               <div v-for="index in 3" :key="index" class="order-skeleton skeleton" />
             </div>
 
-            <div v-else-if="recharges.length" class="recharge-list">
-              <div v-for="item in recharges" :key="item.rechargeNo" class="recharge-item">
+            <div v-else-if="recharges.items.length" class="recharge-list">
+              <div v-for="item in recharges.items" :key="item.rechargeNo" class="recharge-item">
                 <div class="recharge-item__main">
                   <strong>¥ {{ money(item.amount) }}</strong>
                   <span>{{ item.rechargeNo }} · {{ channelLabel(item.channel) }}</span>
@@ -768,17 +659,6 @@ onMounted(() => {
               <p>支持支付宝/微信扫码充值，余额可用于后续理财。</p>
               <button class="btn btn--primary btn--sm" type="button" @click="openRecharge">立即充值</button>
             </div>
-
-            <div v-if="rechargeTotal > rechargeSize" class="pagination">
-              <el-pagination
-                background
-                layout="prev, pager, next"
-                :total="rechargeTotal"
-                :page-size="rechargeSize"
-                :current-page="rechargePage"
-                @current-change="changeRechargePage"
-              />
-            </div>
           </template>
 
           <template v-else-if="activeTab === 'withdraw'">
@@ -788,17 +668,17 @@ onMounted(() => {
                 <p>提现申请需管理员审核，审核通过后自动打款；驳回或失败会退回余额。</p>
               </div>
               <div class="content-head__actions">
-                <button class="refresh-btn" type="button" :disabled="withdrawalLoading" @click="loadWithdrawals">刷新</button>
+                <button class="refresh-btn" type="button" :disabled="withdrawals.loading" @click="withdrawals.load()">刷新</button>
                 <button class="btn btn--primary btn--sm" type="button" @click="openWithdraw">申请提现</button>
               </div>
             </div>
 
-            <div v-if="withdrawalLoading" class="order-list">
+            <div v-if="withdrawals.loading" class="order-list">
               <div v-for="index in 3" :key="index" class="order-skeleton skeleton" />
             </div>
 
-            <div v-else-if="withdrawals.length" class="withdrawal-list">
-              <article v-for="item in withdrawals" :key="item.withdrawalNo" class="withdrawal-item">
+            <div v-else-if="withdrawals.items.length" class="withdrawal-list">
+              <article v-for="item in withdrawals.items" :key="item.withdrawalNo" class="withdrawal-item">
                 <div class="withdrawal-item__head">
                   <div class="withdrawal-item__title">
                     <strong>¥ {{ money(item.amount) }}</strong>
@@ -854,17 +734,6 @@ onMounted(() => {
               <h3>还没有提现记录</h3>
               <p>审核通过后自动打款，支持支付宝与微信零钱。</p>
               <button class="btn btn--primary btn--sm" type="button" @click="openWithdraw">申请提现</button>
-            </div>
-
-            <div v-if="withdrawalTotal > withdrawalSize" class="pagination">
-              <el-pagination
-                background
-                layout="prev, pager, next"
-                :total="withdrawalTotal"
-                :page-size="withdrawalSize"
-                :current-page="withdrawalPage"
-                @current-change="changeWithdrawalPage"
-              />
             </div>
           </template>
 
@@ -952,6 +821,17 @@ onMounted(() => {
               </div>
             </div>
           </template>
+
+          <div v-if="activeList && activeList.total > activeList.size" class="pagination">
+            <el-pagination
+              background
+              layout="prev, pager, next"
+              :total="activeList.total"
+              :page-size="activeList.size"
+              :current-page="activeList.page"
+              @current-change="activeList.load"
+            />
+          </div>
         </section>
       </div>
     </div>

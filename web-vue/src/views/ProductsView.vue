@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElOption, ElPagination, ElSelect } from 'element-plus'
 import ProductCard from '@/components/ProductCard.vue'
 import { productApi } from '@/api/products'
-import type { Product } from '@/types'
+import { usePagedList } from '@/composables/usePagedList'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,12 +17,21 @@ const rateMin = ref<number | undefined>(
   typeof route.query.rateMin === 'string' ? Number(route.query.rateMin) : undefined
 )
 const sort = ref(typeof route.query.sort === 'string' ? route.query.sort : 'default')
-const page = ref(typeof route.query.page === 'string' ? Math.max(1, Number(route.query.page)) : 1)
-const size = 9
-
-const products = ref<Product[]>([])
-const total = ref(0)
-const loading = ref(true)
+const initialPage = Number(route.query.page)
+const products = usePagedList(
+  (page, size) => productApi.list({
+    keyword: keyword.value.trim() || undefined,
+    bank: bank.value || undefined,
+    termRange: termRange.value || undefined,
+    riskLevel: riskLevel.value || undefined,
+    rateMin: rateMin.value,
+    sort: sort.value,
+    page,
+    size
+  }),
+  '产品加载失败',
+  9
+)
 const banks = ref<string[]>([])
 let searchTimer: number | undefined
 
@@ -63,22 +72,9 @@ const hasFilters = computed(
 )
 
 const resultLabel = computed(() => {
-  if (loading.value) return '正在寻找合适的产品…'
-  return total.value > 0 ? `为你找到 ${total.value} 款产品` : '暂未找到匹配的产品'
+  if (products.loading) return '正在寻找合适的产品…'
+  return products.total > 0 ? `为你找到 ${products.total} 款产品` : '暂未找到匹配的产品'
 })
-
-function queryParams() {
-  return {
-    keyword: keyword.value.trim() || undefined,
-    bank: bank.value || undefined,
-    termRange: termRange.value || undefined,
-    riskLevel: riskLevel.value || undefined,
-    rateMin: rateMin.value,
-    sort: sort.value,
-    page: page.value,
-    size
-  }
-}
 
 function syncUrl() {
   const query: Record<string, string> = {}
@@ -88,61 +84,47 @@ function syncUrl() {
   if (riskLevel.value) query.riskLevel = riskLevel.value
   if (rateMin.value) query.rateMin = String(rateMin.value)
   if (sort.value !== 'default') query.sort = sort.value
-  if (page.value > 1) query.page = String(page.value)
+  if (products.page > 1) query.page = String(products.page)
   router.replace({ name: 'products', query })
 }
 
-async function fetchProducts() {
-  loading.value = true
-  try {
-    const result = await productApi.list(queryParams())
-    products.value = result.items
-    total.value = result.total
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '产品加载失败')
-    products.value = []
-    total.value = 0
-  } finally {
-    loading.value = false
-  }
+function fetchProducts(page: number) {
+  window.clearTimeout(searchTimer)
+  if (page === products.page) syncUrl()
+  products.load(page)
 }
 
 function resetFilters() {
+  if (!hasFilters.value) {
+    fetchProducts(1)
+    return
+  }
   keyword.value = ''
   bank.value = ''
   termRange.value = ''
   riskLevel.value = ''
   rateMin.value = undefined
   sort.value = 'default'
-  page.value = 1
-  fetchProducts()
-  syncUrl()
 }
 
 function changePage(next: number) {
-  page.value = next
-  fetchProducts()
-  syncUrl()
+  fetchProducts(next)
   window.scrollTo({ top: 220, behavior: 'smooth' })
 }
 
-watch(keyword, () => {
-  if (searchTimer !== undefined) window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => {
-    page.value = 1
-    fetchProducts()
-    syncUrl()
-  }, 320)
-})
+watch(() => products.page, syncUrl)
 
-watch([bank, termRange, riskLevel, rateMin, sort], () => {
-  page.value = 1
-  fetchProducts()
-  syncUrl()
+watch([keyword, bank, termRange, riskLevel, rateMin, sort], ([text], [previous], onCleanup) => {
+  if (text !== previous && text.trim()) {
+    searchTimer = window.setTimeout(() => fetchProducts(1), 320)
+    onCleanup(() => window.clearTimeout(searchTimer))
+  } else {
+    fetchProducts(1)
+  }
 })
 
 onMounted(async () => {
-  fetchProducts()
+  products.load(Number.isSafeInteger(initialPage) && initialPage > 0 ? initialPage : 1)
   try {
     banks.value = await productApi.banks()
   } catch {
@@ -238,12 +220,12 @@ onMounted(async () => {
           <span class="result-bar__hint">业绩比较基准不代表实际收益</span>
         </div>
 
-        <div v-if="loading" class="product-grid">
+        <div v-if="products.loading" class="product-grid">
           <div v-for="index in 6" :key="index" class="product-skeleton skeleton" />
         </div>
 
-        <div v-else-if="products.length" class="product-grid">
-          <ProductCard v-for="product in products" :key="product.id" :product="product" />
+        <div v-else-if="products.items.length" class="product-grid">
+          <ProductCard v-for="product in products.items" :key="product.id" :product="product" />
         </div>
 
         <div v-else class="empty-state">
@@ -258,13 +240,13 @@ onMounted(async () => {
           <button class="btn btn--primary btn--sm" type="button" @click="resetFilters">清空筛选</button>
         </div>
 
-        <div v-if="total > size" class="pagination">
+        <div v-if="products.total > products.size" class="pagination">
           <el-pagination
             background
             layout="prev, pager, next"
-            :total="total"
-            :page-size="size"
-            :current-page="page"
+            :total="products.total"
+            :page-size="products.size"
+            :current-page="products.page"
             @current-change="changePage"
           />
         </div>
